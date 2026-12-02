@@ -20,6 +20,16 @@ Propose converter fixes, build fixes, generic modules and documentation
 improvements upstream.  The notes must still compile into the same linked PDFs
 without the site.  See the [design philosophy](docs/philosophy.md).
 
+## Developing against a real site
+
+Work on a topic branch in a tex-site clone, and build a site with it locally:
+from the site's repository, run `PATH-TO-CLONE/bin/tex-site preview`, which
+builds exactly as CI does.  To exercise CI as well, point a branch of the site
+at the topic branch (`uses: YOU/tex-site@BRANCH`) and run its workflow with
+`deploy_branch` set to `deploy-test`.  A release reaches every site on `@v1`,
+so preview each site you maintain before tagging.  A site may carry a
+temporary workaround in its own hooks, but never a patched copy of the engine.
+
 ## Making a change
 
 1. Fork tex-site and make the change on a branch.
