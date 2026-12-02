@@ -5,7 +5,11 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 mathjax_url=https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml-full.js
 
 if command -v pandoc >/dev/null; then
-    pandoc=(pandoc)
+    # Pandoc reads the .sty files it finds through TEXINPUTS and expands
+    # their macros; a full TeX tree there (AUCTeX's preview.sty, for one)
+    # can send it into an endless loop.  Unset, it searches only the
+    # content root, where a site's own .sty files live.
+    pandoc=(env -u TEXINPUTS pandoc)
 elif command -v docker >/dev/null; then
     pandoc=(docker run --rm -i --user "$(id -u):$(id -g)"
             --volume "$PWD:$PWD" --workdir "$PWD" pandoc/core:3.12)

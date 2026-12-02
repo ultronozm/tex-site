@@ -13,6 +13,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,8 @@ CARRY_PATTERNS = ("*.pdf", "*.html", "*.aux", "listing.json", str(METADATA))
 DEPLOY_PATTERNS = (*CARRY_PATTERNS, "tex.css", "tex-site")
 ARTIFACT_SUFFIXES = {".aux", ".html", ".pdf"}
 PREVIEW = "_site"
+# A runaway compile or conversion fails its note instead of the whole job.
+DOCUMENT_TIMEOUT = int(os.environ.get("TEX_SITE_DOCUMENT_TIMEOUT", "1200"))
 EXTERNAL_DOCUMENT = re.compile(r"^[ \t]*\\externaldocument\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}", re.M)
 
 
@@ -34,13 +37,26 @@ class SiteError(Exception):
     """The build could not produce a deployable snapshot."""
 
 
-def run(argv, *, env=None, capture=False, check=False):
-    return subprocess.run(
-        argv, env=env, stdin=subprocess.DEVNULL, check=check, text=True,
+def run(argv, *, env=None, capture=False, check=False, timeout=None):
+    """Run ARGV; with TIMEOUT, kill its whole process group when it expires."""
+    process = subprocess.Popen(
+        argv, env=env, stdin=subprocess.DEVNULL, text=True,
         encoding="utf-8", errors="surrogateescape",
         stdout=subprocess.PIPE if capture else None,
         stderr=subprocess.PIPE if capture else None,
+        start_new_session=timeout is not None,
     )
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        stdout, stderr = process.communicate()
+        warn(f"stopped after {timeout} s: {' '.join(map(str, argv))}")
+        process.returncode = 124
+    result = subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+    if check:
+        result.check_returncode()
+    return result
 
 
 def git(*args, capture=True, check=True):
@@ -299,9 +315,10 @@ def emacs_eval(function, env, argument=None):
 def compile_and_convert(name, env):
     strip_tocindent()
     # Stage A implements compile.sh shellEscape and v1 convert.sh postprocessing.
-    return (run([ENGINE / "compile.sh", name], env=env).returncode == 0
+    limit = DOCUMENT_TIMEOUT
+    return (run([ENGINE / "compile.sh", name], env=env, timeout=limit).returncode == 0
             and Path(name).with_suffix(".pdf").is_file()
-            and run([ENGINE / "convert.sh", name], env=env).returncode == 0
+            and run([ENGINE / "convert.sh", name], env=env, timeout=limit).returncode == 0
             and Path(name).with_suffix(".html").is_file())
 
 
