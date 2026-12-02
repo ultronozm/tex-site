@@ -2,8 +2,10 @@
 
 ## How sites use tex-site
 
-The site's repository holds the notes, `config.json` and a workflow that
-calls tex-site.  A local checkout of tex-site supplies the CLI for previews.
+Nothing from tex-site is copied into a site's repository.  The repository
+holds the notes, `config.json` and a workflow that calls tex-site at a tagged
+version; a separate local checkout of tex-site at the same version supplies the
+CLI for previews.
 
 [Setup and authoring guide](docs/guide.md)
 
@@ -37,7 +39,7 @@ where they can.
 
 The code uses Python 3.9 with the standard library only, and Emacs Lisp files
 start with a lexical-binding cookie.  Prose has two spaces after each
-sentence.
+sentence and uses American spelling.
 
 ## Releases
 

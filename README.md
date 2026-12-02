@@ -1,15 +1,22 @@
 # tex-site
 
-tex-site is the engine that publishes your notes on GitHub Pages through a
-GitHub Action.  Your GitHub repository holds the notes, their supporting files,
-and the site configuration.  The deploy branch holds the published
-snapshot of your source files and the generated site.
+tex-site publishes a folder of LaTeX notes on GitHub Pages.  Each note gets
+a PDF and an HTML page, the site gets an index, and cross-references between
+notes become links.
 
-The site has an index and an HTML page for each LaTeX or Org note, with
-links between notes.  LaTeX notes also get PDFs.
+Your content is independent of tex-site.  The notes are ordinary LaTeX
+documents linked with the `xr-hyper` package.  Compiled offline with
+`pdflatex`, they already form a hyperlinked library of PDFs.  tex-site
+presents them on the web: commit a `.tex` file, push, and it is published.
+Take the site away and the linked LaTeX and PDF files remain; every feature
+must keep it that way.  See the [design philosophy](docs/philosophy.md),
+which also compares tex-site with related tools.
 
-Your LaTeX notes compile into the same linked PDFs without the site.
-See the [design philosophy](docs/philosophy.md).
+Terms used in these docs: *your repository* holds the notes, their
+supporting files and `config.json`; *tex-site* is the engine, which your
+repository uses through a GitHub Action and never copies; the *deploy
+branch* holds the published snapshot.  Org notes are also supported, with
+HTML pages only.
 
 ## Quick start
 

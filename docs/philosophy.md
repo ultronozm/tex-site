@@ -14,12 +14,16 @@ with the standard `xr-hyper` package:
 See Theorem~\ref{other-thm:main}.
 ```
 
-Compiled offline, the notes form a library of PDFs with links across files.
+Compile the notes offline, with no tex-site at all, and you get a set of PDF
+files whose references and links reach across files: a small hyperlinked
+library, or wiki, of PDFs.  That is the content, and it is complete in
+itself.
 
 tex-site adds a presentation.  It builds the same files into a website, with
 an HTML page beside each PDF and the cross-references as web links, an index,
 and, if you ask, reading aids such as reference previews or exercise
-tracking.  To publish, you commit a `.tex` file and push.
+tracking.  To publish, you commit a `.tex` file and push.  There is no export
+step, no second format, and no database.
 
 Org notes are supported as a convenience, with HTML output only, outside
 the linked PDF model.
@@ -73,3 +77,9 @@ beside the notes.
   with a dependency graph, for a formalization project.
 - **Quarto, Forester and PreTeXt** build linked sites and books from their
   own source formats.  With tex-site the source stays LaTeX.
+
+## What it is not
+
+It is not a content management system, and it has no format of its own.  It
+is a build step that publishes a folder of LaTeX documents on the web, linked
+as they are in the PDFs.
