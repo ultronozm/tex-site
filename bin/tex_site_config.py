@@ -45,7 +45,8 @@ SCHEMA = {
     },
     "modules": {
         "reference-previews": {},
-        "comments": dict.fromkeys(("repo", "repoId", "category", "categoryId", "mapping"), str),
+        "comments": dict.fromkeys(
+            ("repo", "repoId", "category", "categoryId", "mapping", "theme", "lang"), str),
         "exercises": {"documents": STRINGS, "environments": STRINGS},
     },
 }

@@ -1362,6 +1362,16 @@ The check is warning-only; it returns the number of issues found."
 (defvar tex2html-index-export-options nil
   "Additional Org HTML export options for the site index.")
 
+(defun tex2html--fill-index-header ()
+  "Fill the engine template's title, author and email from config.json.
+A site's own index.org is used as written."
+  (dolist (field '(("TITLE" . "title") ("AUTHOR" . "author") ("EMAIL" . "email")))
+    (let ((value (tex2html-config-get (list "site" (cdr field)))))
+      (when (and (stringp value) (not (string-empty-p value)))
+        (goto-char (point-min))
+        (when (re-search-forward (format "^#\\+%s:.*$" (car field)) nil t)
+          (replace-match (format "#+%s: %s" (car field) value) t t))))))
+
 (defun tex2html-make-index ()
   "Write listing.json and export index.html in the content directory."
   (interactive)
@@ -1375,6 +1385,8 @@ The check is warning-only; it returns the number of issues found."
     (tex2html--load-site-elisp)
     (with-temp-buffer
       (insert-file-contents template)
+      (unless (equal template "index.org")
+        (tex2html--fill-index-header))
       (setq buffer-file-name (expand-file-name "index.org"))
       (org-mode)
       (org-export-to-file 'html "index.html" nil nil nil nil
