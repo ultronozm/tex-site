@@ -99,6 +99,7 @@ into the module configuration.
 All options are strings. `repo`, `repoId`, `category`, and `categoryId` are
 required. `mapping` defaults to `pathname` and also accepts `url`, `title`, and
 `og:title`. `theme` defaults to `preferred_color_scheme` and `lang` to `en`.
+The browser reads both keys. The CLI currently warns that they are unknown.
 
 The module has no browser storage of its own. Opening the disclosure contacts
 giscus.app, which receives the page information needed to look up its
@@ -118,9 +119,10 @@ Put a manifest and its assets in `modules/<name>/` in the engine repository.
 | `elisp` | Optional string | Emacs Lisp filename relative to the module directory |
 | `requiresDocuments` | Optional boolean | With `true`, require a `documents` list and activate only on matching pages |
 
-The build copies enabled assets to `tex-site/<name>/`. The converter injects
-their relative URLs and one JSON block containing the site ID and options for
-the modules active on that page.
+Register new built-in modules in the CLI's configuration schema so the
+build publishes their assets. The build copies enabled assets to
+`tex-site/<name>/`. The converter injects their relative URLs and one JSON
+block containing the site ID and options for the modules active on that page.
 
 ```html
 <script type="application/json" id="tex-site-config">
@@ -136,7 +138,7 @@ when known, `data-tex-number`.
 A module with an `elisp` file can register a function on
 `tex2html-postprocess-html-functions`. The hook runs in the HTML buffer and
 passes the aux filename to each function. Use the hook to annotate content
-before the browser assets run. Site Elisp can also set attributes before
-module injection. For example, the exercises hook preserves an existing
+before the browser assets run. Site Elisp hooks run before module hooks and
+can preset attributes. For example, the exercises hook preserves an existing
 `data-progress-ids` value and otherwise supplies a default based on the source
 filename and label.
