@@ -51,3 +51,11 @@ HTML pages only.
 - [Example site](example/README.md)
 - [Contributing](CONTRIBUTING.md)
 - [Engine maintenance](AGENTS.md) and [changelog](CHANGELOG.md)
+
+## License
+
+tex-site is released under the [MIT License](LICENSE).  The scripts and
+styles it copies into published pages carry a one-line notice, which is all
+a site needs to keep.  The starter files in `templates/` may be copied
+without attribution.  The license does not cover your notes; they are yours
+to license as you choose.
