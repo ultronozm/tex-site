@@ -1,8 +1,9 @@
 # Modules
 
-Enable modules by name in a site's `config.json`. The following examples show
-individual `modules` entries. Use a stable `site.id` to keep the same browser
-storage namespace when the site moves within an origin.
+Enable modules by name in a site's `config.json`. Every module accepts
+`documents`, a list of case-sensitive globs against TeX basenames.
+Use a stable `site.id` to keep the same browser storage namespace when
+the site moves within an origin.
 
 ## Exercises
 
@@ -16,6 +17,7 @@ saved note.
 
 ```json
 {
+  "site": {"id": "my-exercises"},
   "modules": {
     "exercises": {
       "documents": ["sample.tex"],
@@ -25,7 +27,9 @@ saved note.
 }
 ```
 
-- `documents` is a required, explicit list of document globs. Use `["*"]` to opt
+- Set an explicit `site.id` unique to this site on the origin. All Pages
+  project sites of an owner share that origin's localStorage.
+- `documents` is a required, nonempty list of document globs. Use `["*"]` to opt
   all documents in.
 - `environments` lists the TeX environments to treat as exercises. Exercises
   need labels so they can be given stable progress IDs.
@@ -66,7 +70,7 @@ uses the current page's TeX macros.
 }
 ```
 
-This module has no options. Cross-page previews fetch same-origin HTML pages
+Cross-page previews fetch same-origin HTML pages
 when a reader hovers over or focuses a link to a fragment. A server may log
 these requests in the same way it logs visits. The browser caches fetched HTML
 in memory and, when available, in `sessionStorage` under
@@ -99,12 +103,11 @@ into the module configuration.
 All options are strings. `repo`, `repoId`, `category`, and `categoryId` are
 required. `mapping` defaults to `pathname` and also accepts `url`, `title`, and
 `og:title`. `theme` defaults to `preferred_color_scheme` and `lang` to `en`.
-The browser reads both keys. The CLI currently warns that they are unknown.
 
 The module has no browser storage of its own. Opening the disclosure contacts
 giscus.app, which receives the page information needed to look up its
 discussion and handles sign-in. Comments are stored in the repository's
-GitHub Discussions. Leave the legacy `site.commentsScript` empty when using
+GitHub Discussions. Leave the deprecated `site.commentsScript` empty when using
 this module so the page has one discussion widget and loads it on demand.
 
 ## Writing a module
@@ -118,9 +121,9 @@ Put a manifest and its assets in `modules/<name>/` in the engine repository.
 | `assets` | Array of strings | CSS and JavaScript filenames relative to the module directory |
 | `elisp` | Optional string | Emacs Lisp filename relative to the module directory |
 | `requiresDocuments` | Optional boolean | With `true`, require a `documents` list and activate only on matching pages |
+| `options` | Optional object | Module-specific keys accepted by the CLI, with types `"string"` or `"strings"` (an array of strings). Every module gets `documents` automatically. |
 
-Register new built-in modules in the CLI's configuration schema so the
-build publishes their assets. The build copies enabled assets to
+The CLI and converter discover modules from these manifests. The build copies enabled assets to
 `tex-site/<name>/`. The converter injects their relative URLs and one JSON
 block containing the site ID and options for the modules active on that page.
 
@@ -141,4 +144,4 @@ passes the aux filename to each function. Use the hook to annotate content
 before the browser assets run. Site Elisp hooks run before module hooks and
 can preset attributes. For example, the exercises hook preserves an existing
 `data-progress-ids` value and otherwise supplies a default based on the source
-filename and label.
+filename and label. See the [public Elisp API](extending.md).

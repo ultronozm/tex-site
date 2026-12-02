@@ -1,5 +1,14 @@
 {
   "name": "comments",
   "description": "Load GitHub Discussions through giscus when the reader opens a discussion.",
-  "assets": ["comments.css", "comments.js"]
+  "assets": ["comments.css", "comments.js"],
+  "options": {
+    "repo": "string",
+    "repoId": "string",
+    "category": "string",
+    "categoryId": "string",
+    "mapping": "string",
+    "theme": "string",
+    "lang": "string"
+  }
 }

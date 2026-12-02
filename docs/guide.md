@@ -3,13 +3,24 @@
 ## Prerequisites
 
 For a site built on GitHub, you need a GitHub account and a browser. GitHub
-Actions runs the build tools for you. GitHub Pages availability and visibility
-for private repositories depend on your GitHub plan and settings.
+Actions runs the build tools for you. Local preview is optional.
 
-For local preview, use Git, Python 3.9 or later, TeX Live with `latexmk`,
-pandoc 3.12, and Emacs 29 or later. The local commands use a Unix-like
-environment with Bash and Perl. You can keep editing notes in your usual
-editor.
+### Install local tools
+
+Local builds use Git, Python 3.9 or later, Bash, Perl, TeX Live with
+`latexmk`, Pandoc 3.12 or later, and Emacs 29 or later.
+
+- **macOS with Homebrew.** Run `brew install git python emacs` and
+  `brew install --cask mactex-no-gui` for MacTeX with `latexmk`. Open a
+  new terminal and check that `/Library/TeX/texbin` is on `PATH`.
+- **Debian or Ubuntu.** Run
+  `sudo apt install git python3 emacs perl latexmk texlive-latex-extra texlive-science texlive-fonts-recommended`.
+  If the packaged Emacs is older than 29, use a newer distribution
+  release or backport that provides Emacs 29 or later.
+- **Pandoc.** Download 3.12 or later for your OS and architecture. Use
+  the macOS installer or install the Debian package with
+  `sudo apt install ./pandoc-*.deb` from the directory with the download.
+  [Pandoc releases](https://github.com/jgm/pandoc/releases)
 
 ## Create the repository
 
@@ -107,11 +118,10 @@ stem to `exclude` in `config.json`.
 }
 ```
 
-Merge these examples into your existing JSON object. If a changed shared
-input is referenced with a directory or extension, check the
-[dependency rule](building.md#plan-the-build) and use
-[`build.rebuildAllOn`](config.md#build) or request a full rebuild as needed.
-Check HTML as well as PDF when using custom macros or included files.
+Merge these examples into your existing JSON object. Track shared inputs
+so the build can record them as dependencies. Check HTML as well as PDF
+when using custom macros or included files.
+[Planning rules](building.md#plan-the-build)
 
 ## Reference another note
 
@@ -132,7 +142,8 @@ See Theorem~\ref{prefix-thm:result}.
 Use the other note's stem as the argument. Its aux file supplies the
 numbers. The build reuses aux files for unchanged notes and builds
 selected TeX notes in filename order. It retries failed notes once, then
-rebuilds successful importers that ran before a successful target. This
+rebuilds successful importers that ran before a successful target, with up
+to three cross-reference passes. This
 covers the usual case where two notes refer to each other. In HTML, the
 resolved link points to `other.html#thm:result`.
 
@@ -153,6 +164,16 @@ See [[file:parity.html#thm:even-square][the theorem on squares]].
 Reserve `index.org` for the index template and give each TeX or Org note
 a distinct stem so the generated HTML filenames are distinct.
 
+## Remove or rename a note
+
+Delete the source with `git rm`, or rename it with `git mv`, and commit
+the change. Renaming changes the published URLs, so update references
+and `\externaldocument` imports. To keep the source published but stop
+generating its note page, add its filename or stem to `exclude`. The
+next build drops the previous note's generated top-level PDF, HTML and
+aux files. If the previous snapshot predates that tracking, run the
+composite Action with `fresh: true` in its workflow step's `with` block.
+
 ## Push and enable GitHub Pages
 
 Commit your sources and starter files to `main`. In the browser, use
@@ -168,6 +189,7 @@ git push -u origin main
 Under **Actions**, select **Publish site** and open the run for your push.
 The workflow installs the build tools, compiles and converts the notes,
 generates the index, checks links, and pushes a snapshot to `deploy`.
+The first run can finish before Pages is enabled.
 
 After the branch exists, open the repository's **Settings → Pages**.
 Under **Build and deployment**, set **Source** to **Deploy from a branch**.
@@ -176,11 +198,22 @@ Once Pages publishes, click **Visit site** in the Pages settings. A
 project site normally uses `https://OWNER.github.io/REPO/`. A user or
 organisation site named `OWNER.github.io` uses `https://OWNER.github.io/`.
 
-**Everything tracked in the source repository goes to the deploy branch**,
-including notes, images, preambles, bibliographies, configuration, and
-scripts. On a public site, assume readers can get those files. `exclude`
-only controls which notes are built. Keep private material and secrets
-out of the source repository.
+## Trust model
+
+The publishing workflow runs hooks, `build.elisp`, and `latexmk`
+(including any repository `latexmkrc`) with a token that can write to
+the repository. Never add a `pull_request` trigger to that workflow.
+Review changes to `config.json`, `*.el`, `latexmkrc`, and scripts as
+executable code.
+
+The snapshot publishes the entire tracked tree to Pages, including from
+a private repository. Private sources are unsupported. Keep private
+material and secrets out of the source repository. `exclude` controls
+which notes are built.
+
+Readers' browsers load MathJax from jsDelivr. The default index also
+loads jQuery and DataTables from their CDNs. When the comments module is
+enabled, opening **Discussion** contacts giscus.app.
 
 ## Preview locally
 
@@ -195,8 +228,9 @@ From the child repository, use the same tex-site checkout as in the
 Open `http://localhost:8000/`. The preview uses tracked and unignored new
 files. It writes the completed site to `_site/` and reuses outputs on
 later runs. Press Ctrl-C to stop the server. Omit `--port` to build the
-directory without starting a server. Add `--all` for a fresh build of
-every eligible note.
+directory without starting a server. Add `--all` to rebuild every eligible
+note. Note and hook failures are reported alongside a completed preview.
+If the build stops, the previous preview stays in place.
 
 To compile and render a single TeX note in the source directory, run the
 following. This writes the PDF, HTML and TeX build files beside the note.
@@ -221,17 +255,17 @@ along with any assets it needs.
 
 Modules are off until listed in `config.json`. Read the
 [module guide](modules.md) for exercises, reference previews, and comments.
-Exercise controls require an explicit nonempty `documents` list, for example
-`["parity.tex"]`. Use labeled exercise environments on those pages.
+Exercise controls require an explicit `site.id` and a nonempty
+`documents` list, for example `["parity.tex"]`. Use labeled exercise
+environments on those pages.
 Use `["*"]` only if you intend to opt every TeX note in.
 
 ## Troubleshooting
 
-- **Compilation or conversion failed.** Open **Actions → Publish site**,
-  select the run, and read its **Summary**. Open the **publish** job and
-  expand **Build site** for the tool logs. If a TeX note still fails after
-  rebuilding attempts, the workflow carries forward its previous PDF and
-  HTML when available and marks the run failed.
+- **A red run updated the site.** Some notes or hooks failed, and the rest
+  of the completed build deployed. Failed notes keep their previous PDF
+  and HTML when available. Open **Actions → Publish site** and read the
+  run's **Summary**. Expand **Build site** in the **publish** job for logs.
 - **A TeX package is missing.** Use the TeX Live package name in
   [`latex.texlive.packages`](config.md#latex). Supply the whole package list,
   including the defaults you still need.
@@ -241,7 +275,8 @@ Use `["*"]` only if you intend to opt every TeX note in.
   runner. Later runs normally use the cache.
 - **References show question marks.** Check the TeX link report for missing
   aux files and dangling labels. Check the target filename and import prefix.
-- **Rebuild everything.** Open **Actions → Publish site → Run workflow**.
+- **Rebuild everything.** Engine and config changes usually trigger a full
+  rebuild automatically. To request one, open **Actions → Publish site → Run workflow**.
   Choose the source branch, check `rebuild_all`, and click **Run workflow**.
   This starts a manual `workflow_dispatch` run.
 

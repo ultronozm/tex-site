@@ -1,0 +1,342 @@
+#!/usr/bin/env python3
+"""Exercise build planning and snapshot management without TeX."""
+
+import argparse
+from contextlib import redirect_stdout
+from importlib.machinery import SourceFileLoader
+from importlib.util import module_from_spec, spec_from_loader
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "bin"))
+spec = spec_from_loader("tex_site_cli", SourceFileLoader("tex_site_cli", str(ROOT / "bin/tex-site")))
+cli = module_from_spec(spec)
+spec.loader.exec_module(cli)
+
+import tex_site_config as config_reader
+
+
+def write(name, contents=""):
+    path = Path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(contents, encoding="utf-8")
+
+
+class RepositoryTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="tex-site-test-")
+        self.addCleanup(directory.cleanup)
+        working = cli.in_directory(directory.name)
+        working.__enter__()
+        self.addCleanup(working.__exit__, None, None, None)
+        cli.git("init", "-q", "-b", "main")
+        cli.git("config", "user.name", "tex-site tests")
+        cli.git("config", "user.email", "test@example.invalid")
+        cli.git("config", "commit.gpgsign", "false")
+
+    def commit(self, message):
+        cli.git("add", "-A")
+        cli.git("commit", "-qm", message)
+        return cli.git_commit("HEAD")
+
+    def test_carry_from_git_and_preview_preserves_source_paths(self):
+        write("content/fig/f.pdf", "old figure")
+        write("content/sub/page.html", "old page")
+        self.commit("Old sources")
+        cli.git("checkout", "-qb", "deploy")
+        write("content/note.pdf", "generated")
+        write("content/staged.html", "old staged path")
+        write("content/occupied.html/inner.pdf", "old descendant")
+        write("content/former.pdf", "old ancestor")
+        previous = self.commit("Old snapshot")
+        cli.git("checkout", "-q", "main")
+        write("content/fig/f.pdf", "new figure")
+        write("content/sub/page.html", "new page")
+        write("content/occupied.html", "new file")
+        write("content/former.pdf/child", "new child")
+        self.commit("Update source")
+        write("content/staged.html", "staged input")
+        cli.git("add", "content/staged.html")
+        with cli.in_directory("content"):
+            for directory in (None, Path("preview")):
+                if directory:
+                    for name in ("fig/f.pdf", "sub/page.html", "note.pdf", "staged.html"):
+                        write(directory / name, "preview artifact")
+                    Path("note.pdf").unlink()
+                with self.subTest(previous=directory):
+                    cli.carry_forward(previous, directory, cli.source_path_guard())
+                    self.assertEqual(Path("fig/f.pdf").read_text(), "new figure")
+                    self.assertEqual(Path("sub/page.html").read_text(), "new page")
+                    self.assertEqual(Path("staged.html").read_text(), "staged input")
+                    self.assertEqual(Path("occupied.html").read_text(), "new file")
+                    self.assertEqual(Path("former.pdf/child").read_text(), "new child")
+                    self.assertEqual(Path("note.pdf").read_text(),
+                                     "preview artifact" if directory else "generated")
+
+    def test_prune_only_orphan_note_artifacts(self):
+        write("renamed.tex")
+        write("old.html", "tracked replacement")
+        self.commit("Current sources")
+        deleted = ("old.aux", "old.pdf", "excluded.pdf", "excluded.html", "excluded.aux",
+                   "old-name.html")
+        kept = ("old.html", "old.log", "old-reader/notes.js", "sub/old.pdf",
+                "unknown.pdf", "renamed.pdf", "nested.html")
+        for name in deleted + kept:
+            if not Path(name).exists():
+                write(name)
+        (Path("old-name.pdf")).mkdir()
+        write("old-name.pdf/file")
+        cli.prune_orphans({"documents": ["old.tex", "excluded.tex", "old-name.org",
+                                         "renamed.tex", "sub/old.tex", "../nested.tex"]},
+                          {"renamed.tex"}, cli.source_path_guard())
+        self.assertTrue(all(not Path(name).exists() for name in deleted))
+        self.assertTrue(all(Path(name).is_file() for name in kept))
+        self.assertTrue(Path("old-name.pdf/file").is_file())
+        self.assertEqual(Path("old.html").read_text(), "tracked replacement")
+
+    def test_carry_protects_filesystem_aliases(self):
+        write("café.html", "tracked")
+        self.commit("Source")
+        cli.git("config", "core.ignorecase", "true")
+        cli.git("config", "core.precomposeunicode", "true")
+        alias = "CAFE\u0301.html"
+        write(f"previous/{alias}", "old alias")
+        cli.carry_forward(None, Path("previous"), cli.source_path_guard())
+        self.assertEqual(Path("café.html").read_text(), "tracked")
+        self.assertNotIn(alias, os.listdir())
+
+    def test_fresh_skips_snapshot_and_selects_every_note(self):
+        write("note.tex")
+        self.commit("Source")
+        cli.git("checkout", "-qb", "deploy")
+        write("artifact.pdf", "previous snapshot")
+        self.commit("Snapshot")
+        cli.git("checkout", "-q", "main")
+        args = argparse.Namespace(previous="deploy", since="HEAD", all=False,
+                                  fresh=True, force=[], strict=False)
+        with patch.object(cli, "build_tex") as compile_notes, patch.object(cli, "build_org"), \
+                patch.object(cli, "make_index", return_value=True), \
+                patch.object(cli, "check_links", return_value=True):
+            self.assertEqual(cli.build(args), 0)
+        self.assertEqual(compile_notes.call_args.args[0], ["note.tex"])
+        self.assertFalse(Path("artifact.pdf").exists())
+        self.assertEqual(cli.read_metadata()["documents"], ["note.tex"])
+
+    def test_plan_exact_dependencies_and_ignore(self):
+        for name in ("fig/f.pdf", "refs.bib", "README.md", "other.txt"):
+            write(name, "old")
+        write("illustrated.tex")
+        write("citing.tex")
+        write("also-citing.tex")
+        write("unrecorded.tex")
+        base = self.commit("Base")
+        documents = {"illustrated.tex", "citing.tex", "also-citing.tex", "unrecorded.tex"}
+        identity = {"engineVersion": "1.0.0", "engineSha256": "current"}
+        previous = {**identity, "inputs": {
+            "illustrated.tex": ["fig/f.pdf"], "citing.tex": ["refs.bib"],
+            "also-citing.tex": ["refs.bib"],
+        }}
+        args = argparse.Namespace(all=False, force=[], since=base)
+        for name, expected in (
+            ("fig/f.pdf", {"illustrated.tex"}),
+            ("refs.bib", {"citing.tex", "also-citing.tex"}),
+            ("README.md", set()),
+            ("other.txt", {"unrecorded.tex"}),
+        ):
+            with self.subTest(changed=name):
+                cli.git("reset", "--hard", base)
+                write(name, "new")
+                self.commit(f"Change {name}")
+                self.assertEqual(cli.plan(args, {}, identity, previous, documents, [], None), expected)
+        config = {"build": {"ignore": ["*.txt"]}}
+        self.assertEqual(cli.plan(args, config, identity, previous, documents, [], None), set())
+        config["build"]["rebuildAllOn"] = ["other.txt"]
+        self.assertEqual(cli.plan(args, config, identity, previous, documents, [], None), documents)
+        previous["inputs"]["unrecorded.tex"] = []
+        self.assertEqual(cli.plan(args, {}, identity, previous, documents, [], None), set())
+        changed_identity = {**identity, "engineSha256": "updated"}
+        self.assertEqual(cli.plan(args, {}, changed_identity, previous, documents, [], None), documents)
+
+    def test_plan_stem_fallback_and_xr_with_a_record(self):
+        write("fallback.tex", r"\input{other}")
+        write("exact.tex", r"\input{other}")
+        write("importer.tex", "\\externaldocument[prefix-]{other}\n")
+        write("other.tex")
+        base = self.commit("Base")
+        write("other.tex", "new")
+        self.commit("Change other note")
+        documents = {"fallback.tex", "exact.tex", "importer.tex", "other.tex"}
+        previous = {"inputs": {"exact.tex": [], "importer.tex": []}}
+        args = argparse.Namespace(all=False, force=[], since=base)
+        self.assertEqual(cli.plan(args, {}, {}, previous, documents, [], None),
+                         {"fallback.tex", "importer.tex", "other.tex"})
+
+    def test_latexmk_input_rows_exclude_generated_and_outside_files(self):
+        files = ("note.tex", "fig/a figure.pdf", "refs.bib", "note.out", "note.bbl",
+                 "other.tex", "other.aux", "not-read.sty", "generated.sty")
+        for name in files:
+            write(name)
+        database = [
+            "# Fdb version 4",
+            '["bibtex note"] 1.0 "note.aux" "note.bbl" "note" 2.0 0',
+            '  "./refs.bib" 0.1 22 abc ""',
+            '  (generated)',
+            '  "note.bbl"',
+            '["pdflatex"] 1.0 "note.tex" "note.pdf" "note" 2.0 0',
+        ]
+        for filename in ("note.tex", "fig/a figure.pdf", "note.out", "note.bbl",
+                         "other.aux", "generated.sty", "/texmf/global.sty", "../outside.sty"):
+            database.append(f'  "{filename}" 1.0 12 abc ""')
+        database.append('  "not-read.sty" 0 -1 0 ""')
+        write("note.fdb_latexmk", "\n".join(database))
+        self.assertEqual(cli.latexmk_inputs("note.tex", set(files) - {"generated.sty"}),
+                         ["fig/a figure.pdf", "note.tex", "refs.bib"])
+
+    def test_final_failure_removes_aux_and_restores_outputs(self):
+        write("note.tex")
+        write("previous/note.pdf", "old PDF")
+        write("previous/note.html", "old HTML")
+        write("previous/note.aux", "old aux")
+        attempts = []
+
+        def fail(name, _env):
+            attempts.append(name)
+            for suffix in ("pdf", "html", "aux"):
+                write(f"note.{suffix}", "failed output")
+            return False
+
+        def restore(name):
+            cli.restore_previous(name, None, Path("previous"), cli.source_path_guard())
+
+        failures = {}
+        with patch.object(cli, "compile_tex", side_effect=fail):
+            cli.build_tex(["note.tex"], {}, {}, restore, failures, {}, {"note.tex"})
+        self.assertEqual(attempts, ["note.tex", "note.tex"])
+        self.assertIn("note.tex", failures)
+        self.assertFalse(Path("note.aux").exists())
+        self.assertEqual(Path("note.pdf").read_text(), "old PDF")
+        self.assertEqual(Path("note.html").read_text(), "old HTML")
+
+    def test_xr_passes_stop_at_convergence_or_the_cap(self):
+        documents = [f"{stem}.tex" for stem in "abcde"]
+        for name, target in zip(documents, "bcde"):
+            write(name, f"\\externaldocument{{{target}}}\n")
+        write("e.tex")
+        for changing, expected in ((True, "abcdeabcdabcab"), (False, "abcdeabcd")):
+            attempts = []
+
+            def compile_note(name, _env):
+                attempts.append(name[0])
+                write(Path(name).with_suffix(".aux"), str(len(attempts)) if changing else "stable")
+                return True
+
+            with patch.object(cli, "compile_tex", side_effect=compile_note), \
+                    patch.object(cli, "convert_tex", return_value=True), \
+                    patch.object(cli, "latexmk_inputs", return_value=[]):
+                cli.build_tex(documents, {}, {}, None, {}, {}, set(documents))
+            self.assertEqual("".join(attempts), expected)
+
+    def test_preview_publishes_status_one_and_keeps_old_site_on_stop(self):
+        write("README.md", "tracked")
+        self.commit("Source")
+        write("_site/index.html", "old")
+        args = argparse.Namespace(all=False, port=None)
+
+        def build_preview(_args, _previous, _changes):
+            write("index.html", "completed with failures")
+            return 1
+
+        with patch.object(cli, "build", side_effect=build_preview):
+            self.assertEqual(cli.preview(args), 1)
+        self.assertEqual(Path("_site/index.html").read_text(), "completed with failures")
+
+        def stop_preview(_args, _previous, _changes):
+            write("index.html", "stopped")
+            return 2
+
+        with patch.object(cli, "build", side_effect=stop_preview):
+            self.assertEqual(cli.preview(args), 2)
+        self.assertEqual(Path("_site/index.html").read_text(), "completed with failures")
+
+    def test_deploy_guard_patterns_and_nojekyll(self):
+        write(".gitignore", "*.pdf\n*.txt\n.nojekyll\n")
+        write("content/config.json", '{"build":{"deploy":["assets/*.txt"]}}')
+        self.commit("Source")
+        write("content/note.pdf")
+        write("content/assets/generated.txt")
+        write("content/unlisted.txt")
+        write("content/_site/cached.pdf")
+        args = argparse.Namespace(branch="deploy", local=False, push=False)
+        with cli.in_directory("content"), patch.dict(os.environ, {"GITHUB_ACTIONS": "false"}):
+            with self.assertRaisesRegex(cli.SiteError, "CI-internal"):
+                cli.deploy(args)
+            self.assertEqual(cli.git("branch", "--show-current").stdout.strip(), "main")
+            for invalid in ("../outside", "/absolute", ":(glob)*"):
+                with self.assertRaises(cli.SiteError):
+                    cli.deploy_patterns({"build": {"deploy": [invalid]}})
+            args.local = True
+            self.assertEqual(cli.deploy(args), 0)
+        self.assertSetEqual(cli.git_paths("ls-tree", "-r", "-z", "--name-only", "HEAD"),
+                            {".gitignore", ".nojekyll", "content/config.json",
+                             "content/note.pdf", "content/assets/generated.txt"})
+
+    def test_hash_visits_new_module_files_and_skips_editor_backups(self):
+        write("engine/core", "core")
+        write("modules/demo/module.json", "{}")
+        first = cli.engine_sha256(Path.cwd())
+        write("engine/core~", "backup")
+        self.assertEqual(cli.engine_sha256(Path.cwd()), first)
+        write("engine/core", "edit")
+        second = cli.engine_sha256(Path.cwd())
+        self.assertNotEqual(second, first)
+        write("modules/demo/.runtime", "hidden asset")
+        self.assertNotEqual(cli.engine_sha256(Path.cwd()), second)
+
+    def test_config_uses_manifests_and_validates_site_assets_and_exercise_id(self):
+        write("modules/demo/module.json", '{"requiresDocuments":true,"options":{"mode":"string"}}')
+        registry = {**cli.MODULES, **config_reader.module_registry(Path("modules"))}
+        config = {"site": {"assets": ["assets/main.js"]},
+                  "modules": {"reference-previews": {"documents": ["a.tex"]},
+                              "demo": {"documents": ["*"], "mode": "quiet"},
+                              "exercises": {"documents": ["*"]}}}
+        write("assets/main.js")
+        write("config.json", json.dumps(config))
+        with patch.object(config_reader, "MODULES", registry):
+            with self.assertRaisesRegex(cli.ConfigError, r"site\.id"):
+                cli.read_config()
+            config["site"]["id"] = "tests"
+            write("config.json", json.dumps(config))
+            self.assertEqual(cli.read_config()[0], config)
+            del config["modules"]["demo"]["documents"]
+            config["site"]["assets"] = ["missing.css"]
+            write("config.json", json.dumps(config))
+            with self.assertRaises(cli.ConfigError) as raised:
+                cli.read_config()
+            self.assertIn("site.assets", str(raised.exception))
+            self.assertIn("modules.demo.documents", str(raised.exception))
+
+    def test_check_newer_pandoc_warns_and_passes(self):
+        versions = {"pandoc": "pandoc 3.13", "emacs": "GNU Emacs 29.4",
+                    "latexmk": "Latexmk, 1 January 2026. Version 4.88"}
+
+        def version(argv, **_kwargs):
+            return subprocess.CompletedProcess(argv, 0, stdout=versions[argv[0]])
+
+        with patch.object(cli.shutil, "which", return_value=True), \
+                patch.object(cli, "run", side_effect=version), \
+                patch.object(cli, "warn") as warning, redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.check(None), 0)
+        warning.assert_called_once_with("local pandoc 3.13 differs from the CI pin (3.12)")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

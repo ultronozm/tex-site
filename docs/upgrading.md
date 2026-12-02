@@ -54,13 +54,30 @@ in `config.json`.
 }
 ```
 
-Start the file with `;;; -*- lexical-binding: t; -*-`. Register HTML
-postprocessing functions on `tex2html-postprocess-html-functions`.
-Each receives the TeX aux filename and runs in the HTML buffer after the
-core converter. Migrate shell-based steps to
+Start the file with `;;; -*- lexical-binding: t; -*-`. Use the
+[public Elisp API](extending.md) to register HTML postprocessing
+functions. Migrate shell-based steps to
 [build hooks](config.md#shell-hooks), and place browser scripts in the
-child repository. Use `build.deploy` for any extra generated files.
-Review the [HTML contract](html-contract.md) when porting your changes.
+child repository with `site.assets`. Use `build.deploy` for any extra
+generated files. Review the [HTML contract](html-contract.md).
+
+### Update HTML regexes
+
+Statement opening tags now carry `data-tex-kind` and, when available,
+`data-tex-number` after the `class` attribute. If a site hook previously
+matched Pandoc's HTML with a regex, allow extra attributes between the
+closing quote of `class` and the final `>`.
+
+## Keep existing reader data
+
+If readers already have exercise progress or notes on the same origin,
+set the required `site.id` to match their existing storage namespace.
+Exercises read `<site.id>:done:<exercise-id>`,
+`<site.id>:solution:<exercise-id>`, and
+`<site.id>:statement:<exercise-id>`. Keep the old exercise IDs too, or
+preserve them as aliases in [`data-progress-ids`](modules.md#exercises).
+For a move to a new origin, readers can export before moving and import
+the JSON on the new site.
 
 ## Check the output
 

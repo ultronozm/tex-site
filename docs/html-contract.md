@@ -62,11 +62,14 @@ case-sensitively against the TeX basename. Modules whose manifest requires
 documents need an explicit matching list. The site ID comes from `site.id`,
 the repository name in `site.githubRepository`, an ASCII lowercase
 hyphenated slug of `site.title`, or `tex-site`, in that order.
+The CLI requires an explicit `site.id` when exercises are enabled.
 
 The converter links module CSS and deferred JavaScript at
 `tex-site/MODULE/FILE`, relative to the page. A site build copies the
 manifest's assets to these paths. TeX pages, Org pages, and the index link
-to the site root stylesheet as `tex.css`. The module config block and TeX
+to the site root stylesheet as `tex.css`. TeX pages link `site.assets`
+after module assets, in config order, using stylesheet links and deferred
+scripts. The module config block and TeX
 source metadata belong to converted TeX pages.
 
 On pages opted into exercises, labeled divs in the configured
@@ -75,3 +78,42 @@ On pages opted into exercises, labeled divs in the configured
 `["FILE.tex#label"]`. Site hooks may supply this attribute before the
 module runs. All IDs in those arrays must be unique within the page.
 Unlabeled matching environments produce a build warning.
+
+## Index, listing and links
+
+`listing.json` is an array of entries for the buildable TeX and Org notes.
+
+| Field | Value |
+| --- | --- |
+| `title` | Note title, or the filename if the source has none. |
+| `abstract` | TeX abstract or Org description, or `null`. |
+| `dateCreated`, `dateModified` | Earliest and latest Git author dates as `YYYY-MM-DD HH:MM:SS`, or empty strings when there is no history. |
+| `file` | Source stem. The HTML page is `<file>.html`. |
+| `type` | `"tex"` or `"org"`. |
+| `source` | Source filename, including extension. |
+| `pdf` | PDF filename for TeX, or `null` for Org. |
+
+The default index puts note links in the Title column of `table#myTable`
+and source and PDF links in its Files column. The note pages themselves
+use `div.my-links-container` for source, home (TeX), PDF (TeX) and optional
+history links, with class `my-link` on those links. An Org note has a source
+link and may have a history link. A site-supplied index can use its own markup.
+
+## Build metadata
+
+`tex-site/build.json` records the last completed build, including builds
+with note or hook failures. Only `sourceCommit` is a stable interface in v1.
+The rest of the keys are informative.
+
+| Key | Value |
+| --- | --- |
+| `sourceCommit` | Source checkout's `HEAD` commit ID, when available. |
+| `engineVersion` | Release number from `VERSION`. |
+| `engineSha256` | Hash of paths and contents in `engine/` and `modules/`. |
+| `configSha256` | Hash of the raw configuration bytes. |
+| `modules` | Sorted enabled module names from the configuration. |
+| `elispSha256` | Hashes by filename for `build.elisp` files. |
+| `defaultCssSha256` | Hash of the default stylesheet when copied. |
+| `documents` | Sorted buildable TeX and Org source filenames. |
+| `inputs` | TeX source filenames mapped to sorted recorded dependency paths. |
+| `failedDocuments` | Sorted filenames for note or per-note hook failures. |

@@ -364,11 +364,15 @@
      (concat ";;; -*- lexical-binding: t; -*-\n"
              "(add-hook 'tex2html-postprocess-html-functions\n"
              "          (lambda (aux)\n"
+             "            (unless (and (equal tex2html-source-file \"n.tex\")\n"
+             "                         (equal (tex2html-config-get '(\"site\" \"id\")) \"explicit\")\n"
+             "                         (equal (gethash \"a\" (tex2html-label-number-hash-table aux)) \"2\"))\n"
+             "              (error \"Unexpected site hook context\"))\n"
              "            (goto-char (point-min))\n"
              "            (when (search-forward \"tex-site-config\" nil t) (error \"Assets injected early\"))\n"
              "            (search-forward \"data-tex-number=\\\"2\\\"\")\n"
              "            (insert \" data-progress-ids=\\\"[&quot;custom&quot;]\\\"\")\n"
-             "            (tex2html--insert-head (concat \"<!-- hook read \" aux \" -->\"))))\n"))
+             "            (tex2html-insert-head (concat \"<!-- hook read \" aux \" -->\"))))\n"))
     (let ((warnings nil)
           (body (concat "<div id=\"a\" class=\"lemma\"><p><strong>Lemma 1</strong>.</p></div>"
                         "<div id=\"b\" class=\"lemma\"></div>"
@@ -419,6 +423,37 @@
         (should (string-search "href=\"tex-site/generic/generic.css\"" html))
         (should (hash-table-p (gethash "generic" (gethash "modules" config))))
         (should (equal (gethash "id" (gethash "site" config)) "a-small-site"))))))
+
+(ert-deftest tex2html-v1-site-assets-follow-module-assets ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+                         (concat "{\"site\":{\"assets\":[\"assets/a & b.css\",\"assets/main.js\"]},"
+                                 "\"modules\":{\"reference-previews\":{\"documents\":[\"active.tex\"]}}}"))
+    (dolist (name '("active.tex" "inactive.tex"))
+      (let* ((html (tex2html-test--page name ""))
+             (module (string-search "tex-site/reference-previews/reference-preview.js" html))
+             (css (string-search "<link rel=\"stylesheet\" href=\"assets/a%20%26%20b.css\">" html))
+             (js (string-search "<script src=\"assets/main.js\" defer></script>" html)))
+        (should (< css js (string-search "</head>" html)))
+        (if (equal name "active.tex")
+            (should (< module css))
+          (should-not module))))))
+
+(ert-deftest tex2html-v1-index-git-history-uses-literal-filenames ()
+  (tex2html-test--in-content-root
+    (let ((name "note [v1].org")
+          (process-environment (copy-sequence process-environment)))
+      (should (zerop (call-process "git" nil nil nil "init" "-q")))
+      (setenv "GIT_AUTHOR_DATE" "2026-03-04T05:06:07+00:00")
+      (tex2html-test--write name "#+TITLE: Local note\n")
+      (should (zerop (call-process "git" nil nil nil "add" "--" name)))
+      (should (zerop (call-process "git" nil nil nil
+                                   "-c" "user.name=tex-site tests"
+                                   "-c" "user.email=test@example.invalid"
+                                   "-c" "commit.gpgsign=false" "commit" "-qm" "Add note")))
+      (let ((entry (tex2html--listing-entry name "org")))
+        (should (equal (alist-get 'dateCreated entry) "2026-03-04 05:06:07"))
+        (should (equal (alist-get 'dateModified entry) "2026-03-04 05:06:07"))))))
 
 (ert-deftest tex2html-v1-link-check-report ()
   (tex2html-test--in-content-root

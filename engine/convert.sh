@@ -4,19 +4,13 @@ set -eo pipefail
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 mathjax_url=https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml-full.js
 
-if command -v pandoc >/dev/null; then
-    # Pandoc reads the .sty files it finds through TEXINPUTS and expands
-    # their macros; a full TeX tree there (AUCTeX's preview.sty, for one)
-    # can send it into an endless loop.  Unset, it searches only the
-    # content root, where a site's own .sty files live.
-    pandoc=(env -u TEXINPUTS pandoc)
-elif command -v docker >/dev/null; then
-    pandoc=(docker run --rm -i --user "$(id -u):$(id -g)"
-            --volume "$PWD:$PWD" --workdir "$PWD" pandoc/core:3.12)
-else
-    echo "Neither pandoc nor docker found" >&2
+if ! command -v pandoc >/dev/null; then
+    echo "pandoc not found" >&2
     exit 1
 fi
+# A full TeX tree in TEXINPUTS can send Pandoc's macro expansion into a loop.
+# Unsetting it lets Pandoc find styles in the content root.
+pandoc=(env -u TEXINPUTS pandoc)
 
 preprocess() {
     # Pandoc drops \path; \texttt also needs TeX specials escaped.

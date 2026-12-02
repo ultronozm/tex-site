@@ -8,11 +8,11 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
-      - uses: purcell/setup-emacs@v8.0
+      - uses: purcell/setup-emacs@bdc64dc730ae1fcba200bfd52cb1b4cf6159cbe5 # v8.0
         with:
           version: '29.4'
       - name: Run ERT
@@ -23,17 +23,26 @@ jobs:
           for file in ../tests/ert/*.el; do loads+=(-l "$file"); done
           emacs -Q --batch -l tex2html.el "${loads[@]}" -f ert-run-tests-batch-and-exit
 
+      - name: Test build planning and deployment
+        run: python3 tests/test_cli.py
+
+      - name: Test exercises in Node
+        run: |
+          if command -v node >/dev/null; then
+            node --test tests/modules/exercises.test.js
+          fi
+
       - name: Read TeX Live settings
         id: texlive
         run: python3 bin/tex_site_config.py tests/fixtures/basic
       - name: Install current TeX Live
         if: steps.texlive.outputs.version == ''
-        uses: TeX-Live/setup-texlive-action@v4
+        uses: TeX-Live/setup-texlive-action@eb78d21f41941476d9121e3a0abcab73265c876f # v4
         with:
           packages: ${{ steps.texlive.outputs.packages }}
       - name: Install configured TeX Live version
         if: steps.texlive.outputs.version != ''
-        uses: TeX-Live/setup-texlive-action@v4
+        uses: TeX-Live/setup-texlive-action@eb78d21f41941476d9121e3a0abcab73265c876f # v4
         with:
           version: ${{ steps.texlive.outputs.version }}
           packages: ${{ steps.texlive.outputs.packages }}

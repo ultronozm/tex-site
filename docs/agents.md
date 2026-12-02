@@ -2,12 +2,11 @@
 
 ## Before setup
 
-- Confirm the GitHub repository name and owner, public or private visibility,
-  and exactly which notes and supporting files may be published. Verify
-  that the desired Pages visibility is available for that repository.
+- Confirm the GitHub repository name and owner and which notes and
+  supporting files may be published. Private sources are unsupported.
 - Ask for the site title and author as they should appear on the index.
-- Ask which modules to enable. For exercises, confirm the note filenames
-  and which labeled environments count as exercises.
+- Ask which modules to enable. For exercises, set an explicit `site.id`
+  and confirm eligible filenames and labeled environments.
 - Treat the whole tracked tree and the generated files as publishable.
 
 ## Set up
@@ -23,11 +22,11 @@
 
 2. Add the chosen standalone notes at the root and their shared inputs at
    the paths the notes use. Put top-level input-only files in `exclude`.
-   Set `site.githubRepository` for history links. Copy the
-   [default index](../engine/index.org) to `index.org` and set
-   `#+TITLE:` and `#+AUTHOR:` for the visible site details. Configure only
-   the requested [modules](modules.md).
-3. Run the following from the child root. Open `http://localhost:8000/`,
+   Set `site.title` and `site.author` for the default index and
+   `site.githubRepository` for history links. Configure only the requested
+   [modules](modules.md).
+3. If the local tools are available, run the following from the child root.
+   Open `http://localhost:8000/`,
    inspect `_site/index.html`, and check the rendered notes, PDF links,
    cross-references, and requested controls in `_site/`.
 
@@ -42,7 +41,7 @@
    approved content paths explicitly.
 
    ```sh
-   git add -- .github/workflows/site.yml config.json AGENTS.md .gitignore index.org parity.tex
+   git add -- .github/workflows/site.yml config.json AGENTS.md .gitignore parity.tex
    git commit -m "Set up tex-site"
    git push -u origin main
    ```
@@ -51,6 +50,15 @@
    and inspect the `deploy` snapshot. [Enable Pages](guide.md#push-and-enable-github-pages)
    and check that the live index, HTML, and PDF open at the expected URLs.
    If verification is limited to CI, report what you could check there.
+
+## Trust model
+
+The publishing workflow runs hooks, `build.elisp`, and `latexmk`
+(including any repository `latexmkrc`) with a token that can write to
+the repository. Never add a `pull_request` trigger to that workflow.
+Review changes to `config.json`, `*.el`, `latexmkrc`, and scripts as
+executable code. Optionally pin the template's `actions/checkout@v4`
+to a reviewed commit SHA with the tag in a comment.
 
 ## Maintain
 
@@ -64,7 +72,8 @@
 
 - After pushing, read the Actions summary. Check the planned notes, failures,
   and link reports. Use **Run workflow** with `rebuild_all` for a full
-  rebuild or set `force` to specific notes.
+  rebuild or set `force` to specific notes. The composite Action's `fresh`
+  input rebuilds every note without carrying forward a snapshot.
 - Never hand-edit generated files or the deploy branch. Never commit secrets.
   Leave modules and shell escape disabled unless the user asks for them.
   Renaming a note breaks its existing URLs. Renaming a label can break
@@ -82,7 +91,8 @@
 - List site Elisp files in `build.elisp`. Use the
   `tex2html-postprocess-html-functions` hook to annotate TeX HTML. Start
   each Elisp file with `;;; -*- lexical-binding: t; -*-`.
-- Commit site-owned JS with your sources. Reference it from a custom
-  `index.org`, from a site Elisp hook on TeX pages, or through a build hook.
+- Commit site-owned CSS and JS with your sources. Use `site.assets` for
+  TeX pages and a custom `index.org` for assets on the index.
   Use the [HTML contract](html-contract.md) when selecting elements.
-  Keep these extensions in the child repository.
+  Keep these extensions in the child repository. See the [public Elisp
+  API](extending.md) for site hooks.
