@@ -118,7 +118,7 @@ def read_config(path=Path("config.json")):
     modules = {
         name: {
             **{key: OPTION_TYPES[kind] for key, kind in manifest.get("options", {}).items()},
-            "documents": STRINGS,
+            **({"documents": STRINGS} if name != "chapters" else {}),
         }
         for name, manifest in MODULES.items()
     }

@@ -67,8 +67,14 @@ The converter links module CSS and deferred JavaScript at
 manifest's assets to these paths.  TeX pages, Org pages, and the index link
 to the site root stylesheet as `tex.css`.  TeX pages link `site.assets`
 after module assets, in config order, using stylesheet links and deferred
-scripts.  The module config block and TeX
-source metadata belong to converted TeX pages.
+scripts.
+
+When at least one enabled module's manifest sets `"index": true`,
+`index.html` also has one `tex-site-config` block in its head.  The block
+contains the site ID and options for the enabled modules that opt into the
+index.  The index links their CSS and deferred JavaScript at the same
+page-relative paths as TeX pages.  The `documents` filter applies to TeX
+pages.  TeX source metadata belongs to converted TeX pages.
 
 On pages opted into exercises, labeled divs in the configured
 `environments` (default `problem` and `exercise`) get a

@@ -1,0 +1,11 @@
+#+TITLE: Chapter fixtures
+#+OPTIONS: toc:nil
+
+* Main
+
+- [[file:20260101T120000--first__note.html][1. First note]]
+- [[file:second.html][2. Second note]]
+
+* Appendix
+
+- [[file:appendix.html][A1. Appendix note]]

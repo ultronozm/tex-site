@@ -469,6 +469,39 @@
       (should (string-search "n.tex:2: dangling \\ref{missing}" report))
       (should-not (string-search "x-a" report)))))
 
+(ert-deftest tex2html-index-assets-are-opt-in ()
+  (tex2html-test--in-content-root
+    (should (zerop (call-process "git" nil nil nil "init" "-q")))
+    (tex2html-test--write "index.org" "#+TITLE: Local index\n")
+    (tex2html-test--write "config.json" "{\"modules\":{\"reference-previews\":{}}}")
+    (tex2html-make-index)
+    (let ((html (tex2html-test--read "index.html")))
+      (should-not (string-search "tex-site-config" html))
+      (should-not (string-search "reference-preview.js" html)))
+    (let ((tex2html-modules-directory
+           (expand-file-name "../tests/fixtures/index-modules" tex2html-engine-directory)))
+      (tex2html-test--write
+       "config.json"
+       (concat "{\"site\":{\"id\":\"index-demo\"},"
+               "\"modules\":{\"demo\":{\"documents\":[\"note.tex\"],\"mode\":\"reading\"}}}"))
+      (tex2html-make-index)
+      (let* ((html (tex2html-test--read "index.html"))
+             (config (tex2html-test--page-config html))
+             (modules (gethash "modules" config))
+             (options (gethash "demo" modules)))
+        (should (equal (gethash "id" (gethash "site" config)) "index-demo"))
+        (should (= (hash-table-count modules) 1))
+        (should (equal (gethash "documents" options) ["note.tex"]))
+        (should (equal (gethash "mode" options) "reading"))
+        (should (< (string-search "id=\"tex-site-config\"" html)
+                   (string-search "<link rel=\"stylesheet\" href=\"tex-site/demo/read.css\">" html)
+                   (string-search
+                    "<script src=\"tex-site/demo/assets/read%20more.js\" defer></script>" html)
+                   (string-search "</head>" html))))
+      (tex2html-test--write "config.json" "{}")
+      (tex2html-make-index)
+      (should-not (string-search "tex-site-config" (tex2html-test--read "index.html"))))))
+
 (ert-deftest tex2html-v1-index-and-org-from-content-root ()
   (tex2html-test--in-content-root
     (should (zerop (call-process "git" nil nil nil "init" "-q")))

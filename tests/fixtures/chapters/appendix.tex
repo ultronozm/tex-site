@@ -1,0 +1,9 @@
+\documentclass{article}
+\title{Appendix note}
+\newcounter{chap}
+\input{chapters}\chapnumber{\jobname}
+\renewcommand{\thesection}{\thechap.\arabic{section}}
+\begin{document}
+\section{Appendix heading}\label{sec:start}
+Appendix chapter text.
+\end{document}

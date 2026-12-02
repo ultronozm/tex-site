@@ -1,0 +1,6 @@
+{
+  "name": "chapters",
+  "description": "Number a collection of TeX notes from the index.",
+  "assets": [],
+  "options": {"index": "string", "output": "string"}
+}
