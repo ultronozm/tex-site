@@ -58,4 +58,6 @@ stable to preserve their URLs and fragments.
 - [Extend TeX HTML with Emacs Lisp](docs/extending.md)
 - [Migration and upgrades](docs/upgrading.md)
 - [Example site](example/README.md)
+- [Contributing](CONTRIBUTING.md): how sites use the engine, and how to
+  propose changes
 - [Engine maintenance](AGENTS.md) and [changelog](CHANGELOG.md)
