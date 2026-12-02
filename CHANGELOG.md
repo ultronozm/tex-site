@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 (2026-12-02)
 
 - Port the workbook's exercise tracking, including reading cards, hints,
   an index progress panel, local backups, optional encrypted sync, and
