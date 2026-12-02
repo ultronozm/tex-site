@@ -26,11 +26,11 @@ jobs:
       - name: Test build planning and deployment
         run: python3 tests/test_cli.py
 
-      - name: Test exercises in Node
-        run: |
-          if command -v node >/dev/null; then
-            node --test tests/modules/exercises.test.js
-          fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26'
+      - name: Test exercises in Node and Chrome
+        run: node --test tests/exercises/*.test.mjs
 
       - name: Read TeX Live settings
         id: texlive

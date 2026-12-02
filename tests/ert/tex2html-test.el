@@ -415,6 +415,25 @@
         (should-not (string-search "tex-site/exercises/" html))
         (should-not (string-search "data-progress-ids" html))))))
 
+(ert-deftest tex2html-exercises-resolves-feature-exclusions-by-tex-basename ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write
+     "config.json"
+     (concat "{\"modules\":{\"exercises\":{\"documents\":[\"*\"],"
+             "\"readingCards\":{\"exclude\":[\"overview-[12]?.tex\"]},"
+             "\"hints\":{\"exclude\":[\"overview-1?.tex\"]}}}}"))
+    (let ((cards-marker "name=\"tex-site:exercises-no-reading-cards\"")
+          (hints-marker "name=\"tex-site:exercises-no-hints\"")
+          (excluded (tex2html-test--page "overview-1a.tex" ""))
+          (cards-only (tex2html-test--page "overview-2a.tex" ""))
+          (included (tex2html-test--page "Overview-1a.tex" "")))
+      (should (string-search cards-marker excluded))
+      (should (string-search hints-marker excluded))
+      (should (string-search cards-marker cards-only))
+      (should-not (string-search hints-marker cards-only))
+      (should-not (string-search cards-marker included))
+      (should-not (string-search hints-marker included)))))
+
 (ert-deftest tex2html-v1-site-hooks-and-exercise-overrides ()
   (tex2html-test--in-content-root
     (tex2html-test--write
@@ -611,3 +630,38 @@
 
 (provide 'tex2html-test)
 ;;; tex2html-test.el ends here
+
+(ert-deftest tex2html-exercises-index-reads-aliases-from-built-sheets ()
+  (tex2html-test--in-content-root
+    (should (zerop (call-process "git" nil nil nil "init" "-q")))
+    (tex2html-test--write "config.json"
+                          "{\"site\":{\"id\":\"parity\",\"title\":\"Parity\"},\"modules\":{\"exercises\":{\"documents\":[\"sheet*.tex\"]}}}")
+    (tex2html-test--write "sheet one.tex" "\\title{Parity}")
+    (tex2html-test--write "other.tex" "\\title{Other}")
+    (should (zerop (call-process "git" nil nil nil "add" "--" "sheet one.tex" "other.tex")))
+    (tex2html-test--write "index.org"
+                          (concat "#+TITLE: Index\n"
+                                  "- [[file:sheet one.html][One]]\n"
+                                  "- Two links [[file:sheet one.html][Two]] [[file:other.html][Other]]\n\n"
+                                  "[[file:sheet one.html][Three]]\n"))
+    (dolist (source '("sheet one" "other"))
+      (tex2html-test--write
+       (concat source ".html")
+       (concat "<meta name=\"tex-site:source\" content=\"" source ".tex\">"
+               "<div class=\"exercise\" data-progress-ids=\"[&quot;ABCD&quot;,&quot;old&quot;]\" id=\"ex:sum\">"
+               "<a class=\"stable-tag\">ABCD</a><p><strong>Exercise 2 &amp; a remark.</strong></p></div>")))
+    (tex2html-make-index)
+    (let* ((html (tex2html-test--read "index.html"))
+           (config (tex2html-test--page-config html))
+           (listing (json-parse-string (tex2html-test--read "listing.json")))
+           (sheet (seq-find (lambda (item) (equal (gethash "source" item) "sheet one.tex"))
+                            listing)))
+      (should (equal (gethash "title" (gethash "site" config)) "Parity"))
+      (should (equal (gethash "sheetProgress" sheet) [["ABCD" "old"]]))
+      (should (equal (gethash "sheetProblems" sheet) [["ex:sum" "Exercise 2 & a remark."]]))
+      (with-temp-buffer
+        (insert html)
+        (goto-char (point-min))
+        (should (= (how-many "data-sheet-progress=\"" (point-min) (point-max)) 3))
+        (should-not (re-search-forward "<a href=\"other.html\"[^>]*data-sheet-progress" nil t))
+        (should (re-search-forward "data-sheet-progress=\"\\[\\[&quot;ABCD&quot;,&quot;old&quot;\\]\\]\"" nil t))))))

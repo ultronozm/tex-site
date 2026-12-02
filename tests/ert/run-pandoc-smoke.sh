@@ -9,7 +9,7 @@ cd "$scratch"
 git init -q
 cat > config.json <<'JSON'
 {
-  "site": {"title": "Smoke Notes"},
+  "site": {"id": "smoke-notes", "title": "Smoke Notes"},
   "modules": {"exercises": {"documents": ["smoke.tex"]}}
 }
 JSON
@@ -71,7 +71,7 @@ check 'id="toc-sec:test">§1. Test heading</a>'
 check 'data-tex-kind="exercise" data-tex-number="1.1"'
 check 'data-progress-ids="[&quot;smoke.tex#ex:one&quot;]"'
 check 'name="tex-site:source" content="smoke.tex"'
-check 'id="tex-site-config">{"site":{"id":"smoke-notes"}'
+check 'id="tex-site-config">{"site":{"id":"smoke-notes","title":"Smoke Notes"}'
 check 'src="tex-site/exercises/exercises.js"'
 check 'href="tex-site/exercises/exercises.css"'
 check '<code>some_file</code>'

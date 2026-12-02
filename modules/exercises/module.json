@@ -1,8 +1,22 @@
 {
   "name": "exercises",
-  "description": "Track completed exercises and save private notes with a Markdown preview.",
+  "description": "Track completed exercises, save solutions, and browse one exercise at a time.",
   "assets": ["exercises.css", "exercises.js"],
+  "files": ["sync.js", "feedback.js", "worker/wordlist.txt", "worker/wordlist.LICENSE"],
   "elisp": "exercises.el",
   "requiresDocuments": true,
-  "options": {"environments": "strings"}
+  "index": true,
+  "options": {
+    "environments": "strings",
+    "hints": "document-switch",
+    "readingCards": "document-switch",
+    "indexPanel": "boolean",
+    "sync": {"endpoint": "string"},
+    "feedback": {
+      "providers": "strings",
+      "models": {"anthropic": "string", "openai": "string"},
+      "preamble": "string",
+      "instruction": "string"
+    }
+  }
 }

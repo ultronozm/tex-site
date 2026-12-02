@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import uuid
+from urllib.parse import urlsplit
 
 
 TEXLIVE_PACKAGES = """\
@@ -23,8 +24,11 @@ yax
 """.splitlines()
 
 STRINGS = [str]
+DOCUMENT_SWITCH = object()
 MODULES_DIRECTORY = Path(__file__).resolve().parent.parent / "modules"
-OPTION_TYPES = {"string": str, "strings": STRINGS}
+OPTION_TYPES = {
+    "string": str, "strings": STRINGS, "boolean": bool, "document-switch": DOCUMENT_SWITCH,
+}
 
 
 def module_registry(directory):
@@ -73,7 +77,12 @@ def warn(message):
 
 
 def validate(value, schema, location, errors):
-    if isinstance(schema, dict) and isinstance(value, dict):
+    if schema is DOCUMENT_SWITCH:
+        if isinstance(value, dict) and "exclude" in value:
+            validate(value, {"exclude": STRINGS}, location, errors)
+        elif not isinstance(value, bool):
+            errors.append(f"{location}: expected a boolean or an object with an exclude array")
+    elif isinstance(schema, dict) and isinstance(value, dict):
         for key, child in value.items():
             field = f"{location}.{key}"
             if key in schema:
@@ -100,8 +109,40 @@ def validate_site_settings(config, root, errors):
         manifest = MODULES.get(name)
         if manifest and manifest.get("requiresDocuments") and not options.get("documents"):
             errors.append(f"config.json.modules.{name}.documents: expected a nonempty array")
-    if "exercises" in config.get("modules", {}) and not site.get("id", "").strip():
-        errors.append("config.json.site.id: set a nonempty storage namespace when exercises are enabled")
+    if "exercises" in config.get("modules", {}):
+        if not site.get("id", "").strip():
+            errors.append("config.json.site.id: set a nonempty storage namespace when exercises are enabled")
+        validate_exercises(config["modules"]["exercises"], errors)
+
+
+def validate_exercises(options, errors):
+    location = "config.json.modules.exercises"
+    environments = options.get("environments", ["problem", "exercise"])
+    if not environments or any(not kind or any(char.isspace() for char in kind) for kind in environments):
+        errors.append(f"{location}.environments: expected nonempty TeX environment names")
+    if "endpoint" in options.get("sync", {}):
+        endpoint = options["sync"]["endpoint"]
+        try:
+            url = urlsplit(endpoint)
+            valid = (url.scheme in {"http", "https"} and url.hostname
+                     and url.username is None and not any(char in endpoint for char in "?#\\")
+                     and not any(char.isspace() for char in endpoint)
+                     and (url.port is None or url.port > 0))
+        except ValueError:
+            valid = False
+        if not valid:
+            errors.append(f"{location}.sync.endpoint: expected an HTTP(S) URL without credentials, query, or fragment")
+    feedback = options.get("feedback", {})
+    providers = feedback.get("providers", [])
+    if set(providers) - {"anthropic", "openai"} or len(providers) != len(set(providers)):
+        errors.append(f"{location}.feedback.providers: expected distinct names from anthropic and openai")
+    if any(not model.strip() for model in feedback.get("models", {}).values()):
+        errors.append(f"{location}.feedback.models: expected nonempty model names")
+
+
+def option_schema(options):
+    return {key: option_schema(kind) if isinstance(kind, dict) else OPTION_TYPES[kind]
+            for key, kind in options.items()}
 
 
 def read_config(path=Path("config.json")):
@@ -118,7 +159,7 @@ def read_config(path=Path("config.json")):
     errors = []
     modules = {
         name: {
-            **{key: OPTION_TYPES[kind] for key, kind in manifest.get("options", {}).items()},
+            **option_schema(manifest.get("options", {})),
             **({"documents": STRINGS} if name != "chapters" else {}),
         }
         for name, manifest in MODULES.items()

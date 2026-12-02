@@ -981,7 +981,7 @@ If the current buffer has no </head>, do nothing."
 ")))
 
 (defvar tex2html-active-modules nil
-  "Hash table of active module options during postprocessing.")
+  "Hash table of active module options during TeX or index postprocessing.")
 
 (defvar tex2html-source-file nil
   "TeX source basename during file postprocessing.")
@@ -1057,8 +1057,11 @@ If SOURCE is nil, select modules that opt into the index."
   (tex2html-insert-head
    "<script type=\"application/json\" id=\"tex-site-config\">"
    (tex2html--script-json
-    (list (cons "site" (list (cons "id" (tex2html--site-id config))))
-          (cons "modules" tex2html-active-modules)))
+    (let* ((site (gethash "site" config))
+           (title (and (hash-table-p site) (gethash "title" site))))
+      (list (cons "site" (cons (cons "id" (tex2html--site-id config))
+                              (when (stringp title) (list (cons "title" title)))))
+            (cons "modules" tex2html-active-modules))))
    "</script>\n")
   (dolist (module manifests)
     (seq-doseq (asset (gethash "assets" (cdr module)))
@@ -1443,6 +1446,16 @@ The check is warning-only; it returns the number of issues found."
       (source . ,source)
       (pdf . ,pdf))))
 
+(defvar tex2html-index-listing-entry-functions nil
+  "Functions that receive and return a listing entry alist.")
+
+(defun tex2html--index-listing-entry (filename type)
+  "Collect listing fields for FILENAME of TYPE, then apply index extensions."
+  (let ((entry (tex2html--listing-entry filename type)))
+    (dolist (function tex2html-index-listing-entry-functions)
+      (setq entry (funcall function entry)))
+    entry))
+
 (defun populate-listing-json ()
   (interactive)
   (let* ((data-file "listing.json")
@@ -1450,16 +1463,19 @@ The check is warning-only; it returns the number of issues found."
          (org-files (tex2html-buildable-org-files))
          (data-list (append
                      (mapcar (lambda (filename)
-                               (tex2html--listing-entry filename "tex"))
+                               (tex2html--index-listing-entry filename "tex"))
                              tex-files)
                      (mapcar (lambda (filename)
-                               (tex2html--listing-entry filename "org"))
+                               (tex2html--index-listing-entry filename "org"))
                              org-files))))
     (with-temp-file data-file
       (insert (json-encode (vconcat data-list))))))
 
 (defvar tex2html-index-export-options nil
   "Additional Org HTML export options for the site index.")
+
+(defvar tex2html-index-postprocess-html-functions nil
+  "Functions that annotate the exported index HTML in its buffer.")
 
 (defun tex2html--fill-index-header ()
   "Fill the engine template's title, author and email from config.json.
@@ -1474,13 +1490,19 @@ A site's own index.org is used as written."
 (defun tex2html-make-index ()
   "Write listing.json and export index.html in the content directory."
   (interactive)
-  (populate-listing-json)
-  (let ((tex2html-postprocess-html-functions tex2html-postprocess-html-functions)
-        (tex2html-index-export-options tex2html-index-export-options)
-        (org-html-validation-link nil)
-        (template (if (file-readable-p "index.org")
-                      "index.org"
-                    (expand-file-name "index.org" tex2html-engine-directory))))
+  (let* ((tex2html-postprocess-html-functions tex2html-postprocess-html-functions)
+         (tex2html-index-listing-entry-functions tex2html-index-listing-entry-functions)
+         (tex2html-index-postprocess-html-functions tex2html-index-postprocess-html-functions)
+         (tex2html-index-export-options tex2html-index-export-options)
+         (org-html-validation-link nil)
+         (config (tex2html--read-json-object tex2html-config-file))
+         (tex2html-active-modules (make-hash-table :test 'equal))
+         (manifests (and config (tex2html--module-manifests config nil)))
+         (template (if (file-readable-p "index.org")
+                       "index.org"
+                     (expand-file-name "index.org" tex2html-engine-directory))))
+    (tex2html--load-module-hooks manifests)
+    (populate-listing-json)
     (tex2html--load-site-elisp)
     (with-temp-buffer
       (insert-file-contents template)
@@ -1493,10 +1515,8 @@ A site's own index.org is used as written."
     (with-temp-buffer
       (insert-file-contents "index.html")
       (tex2html-add-style-to-html-head)
-      (when-let* ((config (tex2html--read-json-object tex2html-config-file))
-                  (tex2html-active-modules (make-hash-table :test 'equal))
-                  (manifests (tex2html--module-manifests config nil)))
-        (tex2html--inject-module-assets config manifests))
+      (run-hooks 'tex2html-index-postprocess-html-functions)
+      (when manifests (tex2html--inject-module-assets config manifests))
       (write-region nil nil "index.html" nil 'silent))))
 
 (require 'org)

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Port the workbook's exercise tracking, including reading cards, hints,
+  an index progress panel, local backups, optional encrypted sync, and
+  optional AI feedback.  Preserve existing workbook storage and sync
+  data with the original site ID and exercise IDs.  Reading cards and
+  hint disclosures can be disabled for selected sheets.
+- Let module manifests publish additional files for dynamic imports and
+  runtime assets.
 - Add `html.numberUnlabeled` to opt into LaTeX-style numbering of unlabeled
   theorem-like headings with supported counters.
 

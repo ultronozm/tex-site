@@ -58,7 +58,8 @@ contents have this shape:
 }
 ```
 
-The `modules` object contains configured options for modules active on the
+The `site` object also has a `title` field when configured.  The `modules`
+object contains configured options for modules active on the
 current page.  An empty set is represented by `{}`.  A module is eligible
 when its manifest exists.  A configured `documents` glob list matches
 case-sensitively against the TeX basename.  Modules whose manifest requires
@@ -67,7 +68,8 @@ for how the site ID is chosen.
 
 The converter links module CSS and deferred JavaScript at
 `tex-site/MODULE/FILE`, relative to the page.  A site build copies the
-manifest's assets to these paths.  TeX pages, Org pages, and the index link
+manifest's `assets` and `files` to these paths.  Only `assets` are linked
+in the head.  TeX pages, Org pages, and the index link
 to the site root stylesheet as `tex.css`.  TeX pages link `site.assets`
 after module assets, in config order, using stylesheet links and deferred
 scripts.
@@ -84,7 +86,12 @@ On pages opted into exercises, labeled divs in the configured
 `data-progress-ids` attribute.  Its decoded value is a JSON array, normally
 `["FILE.tex#label"]`.  Site hooks may supply this attribute before the
 module runs.  All IDs in those arrays must be unique within the page.
-Unlabeled matching environments produce a build warning.
+Unlabeled matching environments produce a build warning.  On the index,
+links to an opted-in sheet carry `data-sheet-progress` (an array of the
+sheet's progress ID arrays) and `data-sheet-problems` (the corresponding
+`[anchor, heading]` pairs).  The default index obtains these from the optional
+`sheetProgress` and `sheetProblems` fields of the listing entry.  Sheets that
+publish feedback context have an alternate `text/plain` link to `STEM.txt`.
 
 ## Index, listing and links
 
@@ -123,4 +130,5 @@ The rest of the keys are informative.
 | `defaultCssSha256` | Hash of the default stylesheet when copied. |
 | `documents` | Sorted buildable TeX and Org source filenames. |
 | `inputs` | TeX source filenames mapped to sorted recorded dependency paths. |
+| `exerciseContexts` | Generated feedback context filenames carried forward with their sheets. |
 | `failedDocuments` | Sorted filenames for note or per-note hook failures. |

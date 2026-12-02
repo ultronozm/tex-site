@@ -9,8 +9,8 @@
 - `engine/` contains the TeX and Org converters, index, stylesheet, and
   link checks.  Browser modules and their manifests are under `modules/`.
 - `example/` is the sample site.  `tests/ert/` covers the converter,
-  `tests/fixtures/basic/` covers full builds, and `tests/modules/` covers
-  browser module logic.  See `.github/workflows/test.yml` for CI.
+  `tests/fixtures/basic/` covers full builds, and `tests/exercises/` covers
+  the exercises client and Worker.  See `.github/workflows/test.yml` for CI.
 
 ## Run tests
 
@@ -41,12 +41,10 @@ bin/tex-site build --root tests/fixtures/basic --all --previous ""
 python3 tests/check_site.py tests/fixtures/basic
 ```
 
-Run the Node tests from the repository root when Node is available.
+Run the exercises tests from the repository root with Node 26 and Chrome.
 
 ```sh
-if command -v node >/dev/null 2>&1; then
-  node --test tests/modules/exercises.test.js
-fi
+node --test tests/exercises/*.test.mjs
 ```
 
 ## Invariants

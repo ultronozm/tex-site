@@ -1,0 +1,8 @@
+#+TITLE: TeX site fixture
+
+- [[file:a.html][An ordinary note]]
+- [[file:b.html#prob:ordinary][An ordinary problem]]
+- [[file:exercises.html][Parity exercises]]
+- [[file:exercises.html#ex:sum][An exercise link outside the sheet title]]
+
+[[file:exercises.html#prob:squares][A standalone exercise link.]]

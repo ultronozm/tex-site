@@ -42,6 +42,8 @@ class ExercisePage(HTMLParser):
         super().__init__()
         self.progress = {}
         self.assets = set()
+        self.sheet_links = []
+        self.alternates = []
         self.feed(path.read_text(encoding="utf-8"))
         self.close()
 
@@ -51,6 +53,14 @@ class ExercisePage(HTMLParser):
             label = attributes.get("id")
             assert label and label not in self.progress, "expected one progress attribute per label"
             self.progress[label] = json.loads(attributes["data-progress-ids"])
+        if "data-sheet-progress" in attributes:
+            self.sheet_links.append((
+                attributes["href"],
+                json.loads(attributes["data-sheet-progress"]),
+                json.loads(attributes["data-sheet-problems"]),
+            ))
+        if tag == "link" and attributes.get("rel") == "alternate" and attributes.get("type") == "text/plain":
+            self.alternates.append(attributes["href"])
         for field in ("href", "src"):
             asset = attributes.get(field) or ""
             if asset.startswith("tex-site/exercises/"):
@@ -58,18 +68,38 @@ class ExercisePage(HTMLParser):
 
 
 def check_exercises(root):
-    # Stage A supplies per-note module injection and progress annotations.
+    expected = {label: [f"exercises.tex#{label}"] for label in LABELS["exercises"]}
+    assets = {"tex-site/exercises/exercises.js", "tex-site/exercises/exercises.css"}
     for path in sorted(root.glob("*.html")):
         page = ExercisePage(path)
         if path.name == "exercises.html":
-            expected = {label: [f"exercises.tex#{label}"] for label in LABELS["exercises"]}
             assert page.progress == expected, f"{path.name}: unexpected progress IDs {page.progress}"
-            for suffix in (".css", ".js"):
-                assert any(asset.endswith(suffix) for asset in page.assets), f"missing {suffix} injection"
-            assert all((root / asset).is_file() for asset in page.assets), "missing exercise assets"
+            assert page.assets == assets, f"{path.name}: wrong exercise assets"
+            assert page.alternates == ["exercises.txt"], f"{path.name}: missing feedback context"
+        elif path.name == "index.html":
+            assert not page.progress and not page.alternates
+            assert page.assets == assets
+            assert [href for href, _, _ in page.sheet_links] == [
+                "exercises.html", "exercises.html#ex:sum", "exercises.html#prob:squares",
+            ]
+            for _, progress, problems in page.sheet_links:
+                assert progress == list(expected.values())
+                assert problems == [["prob:squares", "Problem 1"], ["ex:sum", "Exercise 2"]]
         else:
             assert not page.progress and not page.assets, f"{path.name}: unexpected exercise controls"
-    print("Exercise controls and assets appear on exercises.html only.")
+            assert not page.sheet_links and not page.alternates
+    module = root / "tex-site/exercises"
+    assert {path.relative_to(module).as_posix() for path in module.rglob("*") if path.is_file()} == {
+        "exercises.js", "exercises.css", "sync.js", "feedback.js", "worker/wordlist.txt", "worker/wordlist.LICENSE",
+    }
+    text = (root / "exercises.txt").read_text(encoding="utf-8")
+    assert "\\title{Parity exercises}" in text
+    assert "% fixture comment" not in text
+    assert "% End problem: exercises.tex#prob:squares\n" in text
+    assert "% End problem: exercises.tex#ex:sum\n" in text
+    listing = json.loads((root / "listing.json").read_text(encoding="utf-8"))
+    assert [entry["source"] for entry in listing if "sheetProgress" in entry] == ["exercises.tex"]
+    print("Exercise controls, index links, runtime files, and feedback context match the opted-in sheet.")
 
 
 def check_incremental_build(root):
@@ -123,6 +153,7 @@ def main():
         assert {"b.tex", "refs.bib"} <= set(metadata["inputs"]["b.tex"])
         assert all(not path.endswith(".aux") for path in metadata["inputs"]["b.tex"])
         assert metadata["inputs"]["exercises.tex"] == ["exercises.tex"]
+        assert metadata["exerciseContexts"] == ["exercises.txt"]
     print("Index, listing and build.json written.")
 
     check_incremental_build(root)

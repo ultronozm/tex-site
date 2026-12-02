@@ -11,7 +11,7 @@
   "modules": {
     "exercises": {
       "documents": ["exercises.tex"],
-      "environments": ["problem", "exercise"]
+      "feedback": {"providers": ["anthropic", "openai"]}
     }
   }
 }
