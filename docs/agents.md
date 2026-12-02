@@ -1,8 +1,9 @@
 # Work on a tex-site child repository
 
-Read the [design philosophy](philosophy.md) first. The user's notes are
-ordinary LaTeX documents that must keep compiling with plain `pdflatex`.
-Never add web-specific markup to a note. Put site choices in `config.json`.
+Read the [design philosophy](philosophy.md) first.  The user's notes are
+ordinary LaTeX documents and must keep compiling, without the site, into the
+same linked PDFs.  Never add markup that only the web understands.  Put site
+choices in `config.json`.
 
 ## Before setup
 

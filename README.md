@@ -1,15 +1,15 @@
 # tex-site
 
-tex-site publishes a folder of LaTeX notes on GitHub Pages. Each note gets
+tex-site publishes a folder of LaTeX notes on GitHub Pages.  Each note gets
 a PDF and an HTML page, the site gets an index, and cross-references between
 notes become links.
 
-Your content is independent of tex-site. The notes are ordinary LaTeX
-documents linked with the `xr-hyper` package. Compiled offline with
-`pdflatex`, they already form a hyperlinked library of PDFs. tex-site only
+Your content is independent of tex-site.  The notes are ordinary LaTeX
+documents linked with the `xr-hyper` package.  Compiled offline with
+`pdflatex`, they already form a hyperlinked library of PDFs.  tex-site
 presents them on the web: commit a `.tex` file, push, and it is published.
-No note ever needs markup that only tex-site understands. See
-[Design philosophy](docs/philosophy.md).
+Take the site away and the linked LaTeX and PDF files remain; every feature
+must keep it that way.  See [Design philosophy](docs/philosophy.md).
 
 Org notes are supported too and get an HTML page.
 

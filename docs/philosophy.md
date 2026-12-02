@@ -2,8 +2,8 @@
 
 ## Your notes are just LaTeX
 
-A tex-site repository is a folder of ordinary LaTeX documents. Each note
-compiles on its own with `pdflatex` or `latexmk`. Notes refer to one another
+A tex-site repository is a folder of ordinary LaTeX documents.  Each note
+compiles on its own with `pdflatex` or `latexmk`.  Notes refer to one another
 with the standard `xr-hyper` package:
 
 ```latex
@@ -16,36 +16,55 @@ See Theorem~\ref{other-thm:main}.
 
 Compile the notes offline, with no tex-site at all, and you get a set of PDF
 files whose references and links reach across files: a small hyperlinked
-library, or wiki, of PDFs. That is the content, and it is complete without us.
+library, or wiki, of PDFs.  That is the content, and it is complete without
+us.
 
-tex-site only adds a presentation. It builds those same files into a website,
-with an HTML page beside each PDF and the cross-references as web links. It
-also adds an index and, if you ask, a few reading aids. To publish, you commit
-a `.tex` file and push. There is no export step, no second format, and no
-database. Nothing needs converting back if you stop using tex-site.
+tex-site adds a presentation.  It builds the same files into a website, with
+an HTML page beside each PDF and the cross-references as web links, an index,
+and, if you ask, reading aids such as reference previews or exercise
+tracking.  To publish, you commit a `.tex` file and push.  There is no export
+step, no second format, and no database.
 
-## What follows from this
+## The test
 
-- **No web-only markup.** No feature may ask you to change a note in a way
-  that plain `pdflatex` would reject, or that only makes sense on the web.
-  The engine reads the LaTeX you already write: theorem environments,
-  `\label`, `\ref`, `\eqref`, `\cite`, `\externaldocument`.
-- **Site choices live beside the notes, not in them.** The title, the index
-  and the optional modules are set in `config.json`. Exercise tracking, for
-  example, is switched on per note there. The note keeps its usual
-  `\begin{problem}\label{...}` and needs no special syntax.
-- **The PDF is authoritative.** The HTML follows it. Numbers on the web are
+Take the site away and you still have a folder of LaTeX files that compile
+into the same linked PDFs.  Every feature has to pass that test.
+
+So a feature may read structure from your notes, provided the structure is
+ordinary LaTeX:
+
+- **Standard LaTeX.**  Theorem-like environments, `\label`, `\ref`, `\eqref`,
+  `\cite` and `\externaldocument` already carry most of what a site needs.
+  The exercises module, for example, tracks labelled `problem` and `exercise`
+  environments.  The label is the exercise's identity, and the note needs no
+  special syntax.
+- **Conventions.**  A site can agree on how to write something, for instance
+  hints as a `description` list whose items are `\ref`s to the problems, and
+  have its own extensions read that.  The file still compiles, and the
+  convention reads naturally in the PDF.
+- **New markup, defined in LaTeX.**  If a feature needs markup of its own, it
+  comes with a definition that compiles: a package or preamble macros that
+  print something sensible in the PDF, or nothing.  The `sketches` package is
+  an example.  Markup that only the web understands, or that breaks
+  `pdflatex`, is out.
+
+Choices about the site, rather than the mathematics, live beside the notes
+in `config.json`: the title, the index, which modules are on, and which notes
+they apply to.
+
+## Consequences
+
+- **The PDF is authoritative.**  The HTML follows it.  Numbers on the web are
   the numbers LaTeX assigned, read from the `.aux` files, so a reference reads
-  the same in both. Where the HTML differs from the PDF, that is a bug in the
-  engine, not in your note.
-- **Leaving is free.** The repository is your notes plus a configuration file
-  and a short workflow file. Delete those two files and you still have a
-  folder of LaTeX documents that compile.
-- **The engine is replaceable.** Sites pin an engine version. They upgrade
-  when they choose, and they never merge the engine's code into their own.
+  the same in both.  Where the HTML differs from the PDF, the engine has a
+  bug.
+- **Leaving is free.**  Delete `config.json` and the workflow file and you
+  have the folder of LaTeX documents you started with.
+- **The engine is replaceable.**  Sites pin an engine version.  They upgrade
+  when they choose, and never merge the engine's code into their own.
 
 ## What it is not
 
-It is not a content management system or a blogging platform, and it has no
-format of its own. It is a build step that publishes a folder of LaTeX
-documents, and keeps them linked, on the web.
+It is not a content management system, and it has no format of its own.  It
+is a build step that publishes a folder of LaTeX documents on the web, linked
+as they are in the PDFs.

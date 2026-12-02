@@ -49,10 +49,12 @@ fi
 - Start every Emacs Lisp file with `;;; -*- lexical-binding: t; -*-` or the
   equivalent file header. Include the cookie in temporary files used for
   loading or evaluation.
-- Content stays plain LaTeX ([design philosophy](docs/philosophy.md)): no
-  feature may require markup that plain `pdflatex` rejects or that only the
-  web uses. Configure features in `config.json` and read standard LaTeX
-  (environments, `\label`, `\ref`, `\externaldocument`).
+- Content stays plain LaTeX ([design philosophy](docs/philosophy.md)):
+  without the site, the notes must still compile into the same linked PDFs.
+  Features read standard LaTeX, site conventions written in LaTeX, or new
+  markup that ships with a LaTeX definition; never markup that only the web
+  understands.  Site choices go in `config.json`.
+- Write prose with two spaces after each sentence.
 - Keep the engine generic and put site-specific behaviour in extensions.
 - Treat changes to the [HTML contract](docs/html-contract.md) as breaking.
   Preserve published artifact paths and configuration compatibility within
