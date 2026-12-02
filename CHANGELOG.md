@@ -4,7 +4,6 @@
 
 - Add opt-in stable tags with permanent citation pages, registry history checks,
   explicit allocation, and compatible exercise progress IDs.
-
 - Add a workbook setup guide and a two-sheet example workbook checked in CI.
 - Let the chapters module assemble the collection into a PDF with a cover,
   contents, and bookmarks, and supply book metadata to the Org index.
