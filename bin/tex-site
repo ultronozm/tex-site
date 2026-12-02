@@ -141,6 +141,21 @@ def build_identity(config, raw):
     }
 
 
+def last_deployed_source(previous):
+    """Return the source commit of the carried-forward snapshot, or None to rebuild all.
+
+    Comparing with the last deployed source, not the push's own base, keeps
+    changes from pushes whose runs were superseded in the concurrency queue.
+    """
+    source = previous.get("sourceCommit")
+    if isinstance(source, str) and git_commit(source):
+        if git("merge-base", "--is-ancestor", source, "HEAD", check=False).returncode == 0:
+            return source
+    if previous:
+        warn("the previous snapshot records no usable source commit; rebuilding all notes")
+    return None
+
+
 def read_metadata():
     try:
         value = json.loads(METADATA.read_bytes())
@@ -432,12 +447,15 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     strip_tocindent()
     config, raw = read_config()
     settings = config.get("build", {})
+    identity = build_identity(config, raw)
+    previous = read_metadata()
+    if args.since == "auto":
+        args.since = last_deployed_source(previous)
+        args.all = args.all or not args.since
+    env["TEX_SITE_BASE_SHA"] = git_commit(args.since) or "" if args.since else ""
     for command in settings.get("before", []):
         if not hook(command, env):
             raise SiteError(f"before hook failed: {command}")
-
-    identity = build_identity(config, raw)
-    previous = read_metadata()
     rebuild = (temporary / "rebuild.txt").read_text(encoding="utf-8").splitlines()
     documents = plan(args, config, identity, previous, filter(None, map(str.strip, rebuild)), preview_changes)
     tex = sorted(name for name in documents if name.endswith(".tex"))
@@ -465,6 +483,9 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     if default_css:
         identity["defaultCssSha256"] = default_css
     identity["failedDocuments"] = sorted(failures)
+    head = git_commit("HEAD")
+    if head:
+        identity["sourceCommit"] = head
     write_metadata(identity)
     append_summary(env, f"## tex-site build\n\nPlanned {len(tex)} TeX and {len(org)} Org notes.")
     problems.extend(f"`{name}`: {message}" for name, message in sorted(failures.items()))
@@ -670,7 +691,9 @@ def main():
             command.add_argument("--all", action="store_true", help="rebuild every note")
         if function is build:
             command.add_argument("--force", nargs="+", action="extend", default=[], metavar="FILE")
-            command.add_argument("--since", metavar="SHA")
+            command.add_argument("--since", metavar="SHA",
+                                 help="rebuild what changed since SHA; 'auto' uses the source "
+                                 "commit of the previous snapshot")
             command.add_argument("--previous", default="origin/deploy", metavar="REF",
                                  help="previous snapshot (default: origin/deploy, empty to disable)")
             command.add_argument("--strict", action="store_true", help="fail on broken built-site links")

@@ -14,8 +14,11 @@ inputs:
     description: Branch for the generated snapshot.
     default: deploy
   since:
-    description: Base commit for change detection.
-    default: ${{ github.event_name == 'push' && github.event.before || '' }}
+    description: >-
+      Base commit for change detection.  The default, auto, compares with the
+      source commit of the previous snapshot, so pushes whose runs were
+      superseded in the queue are not missed.
+    default: auto
 runs:
   using: composite
   steps:
