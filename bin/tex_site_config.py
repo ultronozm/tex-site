@@ -7,6 +7,8 @@ import sys
 import uuid
 from urllib.parse import urlsplit
 
+from tex_site_search import valid_search_output
+
 
 TEXLIVE_PACKAGES = """\
 scheme-basic
@@ -113,6 +115,20 @@ def validate_site_settings(config, root, errors):
         if not site.get("id", "").strip():
             errors.append("config.json.site.id: set a nonempty storage namespace when exercises are enabled")
         validate_exercises(config["modules"]["exercises"], errors)
+    if "search" in config.get("modules", {}):
+        validate_search(config["modules"]["search"], errors)
+
+
+def validate_search(options, errors):
+    location = "config.json.modules.search"
+    if "output" in options and not valid_search_output(options["output"]):
+        errors.append(f"{location}.output: expected a top-level .json filename other than config.json or listing.json")
+    for key in ("label", "chapterMeta"):
+        if key in options and not options[key].strip():
+            errors.append(f"{location}.{key}: expected a nonempty string")
+    for key in ("searchKinds", "backlinkKinds", "backlinkSourceKinds"):
+        if any(not kind or any(char.isspace() for char in kind) for kind in options.get(key, [])):
+            errors.append(f"{location}.{key}: expected nonempty TeX environment names")
 
 
 def validate_exercises(options, errors):

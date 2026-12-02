@@ -22,6 +22,7 @@ from tex_site_chapters import chapter_changes, chapters_output, stale_message, w
 from tex_site_collection import CollectionError, site_path
 from tex_site_config import ConfigError, MODULES, read_config, warn
 from tex_site_exercises import feedback_options, publish_context
+from tex_site_search import publish_search, search_artifact
 
 
 INSTALL = Path(__file__).resolve().parent.parent
@@ -700,6 +701,9 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
 
     problems = []
     default_css = copy_assets(config, previous)
+    # Search sees rebuilt and carried-forward sheets before site-wide hooks.
+    identity.update(publish_search(Path.cwd(), documents, config.get("modules", {}).get("search"),
+                                   protected, previous))
     for phase in ("after", "index", "final"):
         if phase == "index":
             if not make_index(env):
@@ -739,8 +743,13 @@ def deploy_patterns(config):
     if any(Path(pattern).is_absolute() or ".." in Path(pattern).parts or pattern.startswith(":")
            for pattern in extra):
         raise SiteError("build.deploy patterns must be relative to the content root")
-    contexts = sorted(":(literal)" + path.as_posix() for path in context_paths(read_metadata()))
-    return (*DEPLOY_PATTERNS, *contexts, *extra)
+    metadata = read_metadata()
+    artifacts = context_paths(metadata)
+    search_index = search_artifact(metadata)
+    if search_index is not None:
+        artifacts.add(search_index)
+    generated = sorted(":(literal)" + path.as_posix() for path in artifacts)
+    return (*DEPLOY_PATTERNS, *generated, *extra)
 
 
 def deploy(args):
@@ -837,11 +846,13 @@ def copy_preview_inputs(inputs, site, previous):
     metadata = read_metadata(previous / METADATA)
     previous_inputs = {path for paths in recorded_inputs(metadata).values() for path in paths}
     contexts = context_paths(metadata)
+    search_index = search_artifact(metadata)
     for old in previous.rglob("*"):
         relative = old.relative_to(previous)
         if (old.is_file() and not (site / relative).exists()
                 and (relative.as_posix() in previous_inputs
-                     or (not is_carried(relative, contexts) and relative != Path("tex.css")
+                     or (not is_carried(relative, contexts) and relative != search_index
+                         and relative != Path("tex.css")
                          and relative.parts[0] != "tex-site"))):
             changes.add(str(relative))
     return changes

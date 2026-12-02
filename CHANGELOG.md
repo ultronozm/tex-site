@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Add a workbook setup guide and a two-sheet example workbook checked in CI.
+- Add opt-in site search with browser-side ranking and snippets, plus optional
+  “Used in” backlinks that update across incremental builds.
 
 ## 1.2.0 (2026-12-02)
 

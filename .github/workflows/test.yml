@@ -31,6 +31,8 @@ jobs:
           node-version: '26'
       - name: Test exercises in Node and Chrome
         run: node --test tests/exercises/*.test.mjs
+      - name: Test search in Chrome
+        run: node --test tests/search/*.test.mjs
 
       - name: Read TeX Live settings
         id: texlive
@@ -53,6 +55,8 @@ jobs:
         run: bin/tex-site build --root tests/fixtures/basic --all
       - name: Check the built fixture
         run: python3 tests/check_site.py tests/fixtures/basic
+      - name: Test search and incremental backlinks
+        run: python3 tests/test_search.py
       - name: Build and check the chapters fixture
         run: |
           sudo apt-get update
