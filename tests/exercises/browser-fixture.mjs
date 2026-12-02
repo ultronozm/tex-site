@@ -28,9 +28,11 @@ const sheetData = `data-sheet-progress="${encode(ids)}"
 const indexLinks = old => `<p>See <a href="sheet.html#lemma" ${old ? "" : sheetData}>the lemma</a>
   and <a href="sheet.html" ${old ? "" : sheetData}>its sheet</a>.</p>
   <ul><li><a href="sheet.html" ${sheetData}>1. Test sheet</a></li></ul>`;
-const sheetMarkup = `<header id="title-block-header"><h1 class="title">Test sheet</h1><span id="chap" data-tex-number="99"></span></header>
+const flowchart = `<svg><g data-flowchart-progress="${encode(ids)}"><title>Chapter progress</title></g></svg>`;
+const sheetMarkup = review => `<header id="title-block-header"><h1 class="title">Test sheet</h1><span id="chap" data-tex-number="99"></span></header>
+${review ? flowchart : ""}
 <p>Before the first problem.</p>
-${names.map((name, i) => `<div id="pr:${name}" class="problem" data-progress-ids="${encode(ids[i])}">
+${names.map((name, i) => `<div id="pr:${name}" class="problem" data-progress-ids="${encode(ids[i])}"${review && i === 3 ? ' data-progress-review=""' : ""}>
 <a class="stable-tag">${ids[i][0]}</a><p><strong>Problem ${i + 1}</strong></p>
 <p>The statement of problem ${i + 1}.${i === 0 ? ' See <a href="#lemma">Lemma 5</a>, <a href="#chap">Chapter 1</a>, and <a href="unmarked.html">this page</a>.' : ""}</p></div>`).join("\n")}
 <div class="lemma" id="lemma"><p><strong>Lemma 5</strong></p><p>A linked statement.</p></div>
@@ -42,7 +44,7 @@ The statement of problem ${i + 1}.
 `).join("\n")}`;
 
 export function site({version = "new", sync = true, feedback = true, id = "grh-workbook", table = false,
-  overview = false, options = {}} = {}) {
+  overview = false, review = false, options = {}} = {}) {
   const records = new Map();
   const writes = [];
   const requests = [];
@@ -75,7 +77,7 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
         const old = version === "old";
         const config = {site: {id, title: "Test workbook"}, modules: {exercises: {
           documents: ["sheet.tex"], ...(sync && {sync: {endpoint: origin}}),
-          ...(feedback && {feedback: workbookFeedback}), ...options,
+          ...(feedback && {feedback: workbookFeedback}), ...(review && {reviewLabels: ["pr:f*"]}), ...options,
         }}};
         const script = old ? "progress.js" : "tex-site/exercises/exercises.js";
         const css = old ? "progress.css" : "tex-site/exercises/exercises.css";
@@ -83,13 +85,14 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
           ${sheet ? `<meta name="tex-site:source" content="sheet.tex">
           <meta name="workbook-chapter" content="${overview ? "Overview" : "1"}">
           <link rel="alternate" type="text/plain" href="sheet.txt">` : ""}
+          ${review && file === "index.html" ? `<meta name="tex-site:review-problems" content="${encode([["pr:four", ids[3]]])}">` : ""}
           ${sheet && overview && !old ? '<meta name="tex-site:exercises-no-reading-cards"><meta name="tex-site:exercises-no-hints">' : ""}
           ${file === "blank.html" ? "" : `<script type="application/json" id="tex-site-config">${JSON.stringify(config)}</script>
           <link rel="stylesheet" href="${css}">
           ${old && sheet && feedback ? '<script src="reference-preview.js" defer></script>' : ""}
           <script src="${script}" defer></script>`}</head>
-          <body>${sheet ? sheetMarkup : file === "index.html"
-            ? `<div id="content"><h1 class="title">Test index</h1>${table ? '<table id="myTable"><tbody></tbody></table>' : indexLinks(old)}</div>${old ? oldPanel : ""}` : ""}</body></html>`;
+          <body>${sheet ? sheetMarkup(review) : file === "index.html"
+            ? `<div id="content"><h1 class="title">Test index</h1>${table ? '<table id="myTable"><tbody></tbody></table>' : indexLinks(old)}${review ? flowchart : ""}</div>${old ? oldPanel : ""}` : ""}</body></html>`;
       } else if (file === "unmarked.html") {
         body = '<!DOCTYPE html><title>Other page</title><header id="title-block-header"></header><p>Unrelated prose.</p>';
       } else if (file === "sheet.txt") {

@@ -506,6 +506,7 @@ class RepositoryTest(unittest.TestCase):
             ("readingCards", {}), ("readingCards", {"exclude": "*.tex"}),
             ("readingCards", {"exclude": [False]}), ("hints", {"exclude": False}),
             ("environments", []), ("environments", ["two words"]),
+            ("reviewLabels", "pr:back-*"), ("reviewLabels", [False]), ("reviewLabels", [""]),
             ("sync", {"endpoint": "https://user:secret@example.com"}),
             ("sync", {"endpoint": "/relative"}),
             ("feedback", {"providers": ["anthropic", "anthropic"]}),
@@ -522,8 +523,11 @@ class RepositoryTest(unittest.TestCase):
 
         config = {"site": {"id": "test"}, "modules": {"exercises": {
             "documents": ["*"], "readingCards": {"exclude": ["overview-[12]?.tex"]},
-            "hints": {"exclude": []},
+            "hints": {"exclude": []}, "reviewLabels": ["pr:back-*", "recap-[12]?"],
         }}}
+        write("config.json", json.dumps(config))
+        self.assertEqual(cli.read_config()[0], config)
+        config["modules"]["exercises"]["reviewLabels"] = []
         write("config.json", json.dumps(config))
         self.assertEqual(cli.read_config()[0], config)
 

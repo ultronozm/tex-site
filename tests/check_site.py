@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parents[1]
 LABELS = {
     "a": ("thm:successors",),
     "b": ("thm:sum", "prob:ordinary"),
-    "exercises": ("prob:squares", "ex:sum"),
+    "exercises": ("prob:squares", "ex:sum", "pr:back-parity"),
 }
 
 
@@ -41,6 +41,8 @@ class ExercisePage(HTMLParser):
     def __init__(self, path):
         super().__init__()
         self.progress = {}
+        self.review_labels = []
+        self.index_reviews = []
         self.assets = set()
         self.sheet_links = []
         self.alternates = []
@@ -53,6 +55,10 @@ class ExercisePage(HTMLParser):
             label = attributes.get("id")
             assert label and label not in self.progress, "expected one progress attribute per label"
             self.progress[label] = json.loads(attributes["data-progress-ids"])
+            if "data-progress-review" in attributes:
+                self.review_labels.append(label)
+        if tag == "meta" and attributes.get("name") == "tex-site:review-problems":
+            self.index_reviews = json.loads(attributes["content"])
         if "data-sheet-progress" in attributes:
             self.sheet_links.append((
                 attributes["href"],
@@ -69,22 +75,26 @@ class ExercisePage(HTMLParser):
 
 def check_exercises(root):
     expected = {label: [f"exercises.tex#{label}"] for label in LABELS["exercises"]}
+    review = "pr:back-parity"
+    problems = [["prob:squares", "Problem 1"], ["ex:sum", "Exercise 2"], [review, "Problem 3"]]
     assets = {"tex-site/exercises/exercises.js", "tex-site/exercises/exercises.css"}
     for path in sorted(root.glob("*.html")):
         page = ExercisePage(path)
         if path.name == "exercises.html":
             assert page.progress == expected, f"{path.name}: unexpected progress IDs {page.progress}"
+            assert page.review_labels == [review]
             assert page.assets == assets, f"{path.name}: wrong exercise assets"
             assert page.alternates == ["exercises.txt"], f"{path.name}: missing feedback context"
         elif path.name == "index.html":
             assert not page.progress and not page.alternates
+            assert page.index_reviews == [[review, expected[review]]]
             assert page.assets == assets
             assert [href for href, _, _ in page.sheet_links] == [
                 "exercises.html", "exercises.html#ex:sum", "exercises.html#prob:squares",
             ]
-            for _, progress, problems in page.sheet_links:
+            for _, progress, destinations in page.sheet_links:
                 assert progress == list(expected.values())
-                assert problems == [["prob:squares", "Problem 1"], ["ex:sum", "Exercise 2"]]
+                assert destinations == problems
         else:
             assert not page.progress and not page.assets, f"{path.name}: unexpected exercise controls"
             assert not page.sheet_links and not page.alternates
@@ -97,9 +107,13 @@ def check_exercises(root):
     assert "% fixture comment" not in text
     assert "% End problem: exercises.tex#prob:squares\n" in text
     assert "% End problem: exercises.tex#ex:sum\n" in text
+    assert f"% End problem: exercises.tex#{review}\n" in text
     listing = json.loads((root / "listing.json").read_text(encoding="utf-8"))
     assert [entry["source"] for entry in listing if "sheetProgress" in entry] == ["exercises.tex"]
-    print("Exercise controls, index links, runtime files, and feedback context match the opted-in sheet.")
+    sheet = next(entry for entry in listing if entry["source"] == "exercises.tex")
+    assert sheet["sheetProgress"] == list(expected.values())
+    assert sheet["sheetProblems"] == problems
+    print("Exercise controls, review metadata, index links, runtime files, and feedback context match the opted-in sheet.")
 
 
 def check_incremental_build(root):

@@ -164,6 +164,8 @@ def validate_exercises(options, errors):
     environments = options.get("environments", ["problem", "exercise"])
     if not environments or any(not kind or any(char.isspace() for char in kind) for kind in environments):
         errors.append(f"{location}.environments: expected nonempty TeX environment names")
+    if any(not pattern.strip() for pattern in options.get("reviewLabels", [])):
+        errors.append(f"{location}.reviewLabels: expected nonempty label globs")
     if "endpoint" in options.get("sync", {}):
         endpoint = options["sync"]["endpoint"]
         try:

@@ -697,16 +697,23 @@
       const done = problems.filter(isDone).length;
       count.hidden = done === 0;
       count.textContent = onIndex ? `${done}/${total}` : `${done} of ${total} done`;
-      count.classList.toggle("progress-complete", onIndex && done === total);
+      count.classList.toggle("progress-complete", onIndex && done > 0 && done === total);
     };
   }
 
+  const indexReviews = JSON.parse(document.querySelector('meta[name="tex-site:review-problems"]')?.content ?? "[]");
+  const reviewLabels = new Set(indexReviews.map(([label]) => label));
+  const reviewIds = new Set(indexReviews.flatMap(([, ids]) => ids));
   const problems = [];
   for (const problem of document.querySelectorAll(`${problemSelector}[data-progress-ids]`)) {
     const ids = JSON.parse(problem.dataset.progressIds);
     const heading = problem.querySelector(":scope > p:first-of-type > strong:first-child");
     if (!heading) continue;
-    problems.push(ids);
+    if (problem.hasAttribute("data-progress-review")) {
+      ids.forEach(id => reviewIds.add(id));
+    } else {
+      problems.push(ids);
+    }
     const editSolution = addSolutionEditor(problem, ids, heading);
 
     const button = document.createElement("button");
@@ -757,7 +764,12 @@
   renderers.push(isDone => {
     for (const link of document.querySelectorAll(sheetSelector)) {
       if (!sheetCounts.has(link)) {
-        sheetCounts.set(link, addCount(link, JSON.parse(link.dataset.sheetProgress), true));
+        let problems = JSON.parse(link.dataset.sheetProgress);
+        if (reviewLabels.size && link.hasAttribute("data-sheet-problems")) {
+          const destinations = JSON.parse(link.dataset.sheetProblems);
+          problems = problems.filter((_, i) => !reviewLabels.has(destinations[i][0]));
+        }
+        sheetCounts.set(link, addCount(link, problems, true));
       }
       sheetCounts.get(link)(isDone);
     }
@@ -794,7 +806,9 @@
   document.addEventListener("tex-site-index-links", ({detail}) => { sheetLinks = collectionLinks(detail); });
 
   for (const node of document.querySelectorAll("[data-flowchart-progress]")) {
-    const problems = JSON.parse(node.dataset.flowchartProgress);
+    const review = new Set(JSON.parse(node.dataset.flowchartReview ?? "[]"));
+    const problems = JSON.parse(node.dataset.flowchartProgress)
+      .filter((ids, i) => !review.has(i) && !ids.some(id => reviewIds.has(id)));
     const title = node.querySelector("title");
     const label = title.textContent;
     renderers.push(isDone => {

@@ -36,6 +36,7 @@ recovery of solutions whose exercises no longer appear in the collection.
 | --- | --- | --- |
 | `documents` | Required | Nonempty list of TeX basename globs.  Use `["*"]` for all sheets or `["sample.tex"]` for one sheet. |
 | `environments` | `["problem", "exercise"]` | TeX environments to track.  Give each exercise a stable LaTeX label. |
+| `reviewLabels` | `[]` | Case-sensitive globs for review exercise labels, such as `["pr:back-*"]`.  Review exercises are excluded from ordinary completion counts. |
 | `hints` | `true` | Add a hint disclosure to each problem referenced by a description-list item in `\section*{Hints}`.  Use `\item[\ref{LABEL}]` for the item term.  Accepts `true`, `false`, or an exclusion object. |
 | `readingCards` | `true` | Offer a one-at-a-time view that groups each exercise with the preceding exposition.  Accepts `true`, `false`, or an exclusion object. |
 | `indexPanel` | `true` | Generate **Your progress…** on the index, including backup, feedback settings, and sync controls as applicable.  Index links still show counts when the panel is disabled. |
@@ -61,6 +62,21 @@ To show a count on an individual link outside the chapter list, give it the
 `tex-site-exercises-index-link` class.  In Org, put
 `#+ATTR_HTML: :class tex-site-exercises-index-link` before a paragraph whose
 first link is the one you want to annotate.
+
+Use `reviewLabels` for a later tier of exercises, such as problems in a
+chapter's “Looking back” section.  The globs match the full HTML element ID
+with the same syntax as `documents`.  Review exercises keep their progress IDs,
+completion toggles, solution editors, and feedback.  They also remain in
+**Continue**, solution exports, backups, and sync.
+
+The sheet HTML marks those exercises with `data-progress-review`.  The index
+publishes a `tex-site:review-problems` meta tag whose content is a JSON array
+of `[label, progress IDs]` pairs.  Both `data-sheet-progress` and
+`data-sheet-problems` still list all exercises in the same order.  Flowcharts
+using `data-flowchart-progress` exclude review IDs known to the page.  A
+custom chart that supplies problems from other pages can also set
+`data-flowchart-review` to a JSON array of zero-based review positions in its
+progress array.
 
 ### Reader storage and backups
 

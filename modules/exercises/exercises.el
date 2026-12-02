@@ -1,9 +1,19 @@
 ;;; exercises.el --- annotate exercises for progress tracking  -*- lexical-binding: t; -*-
 
+(defun tex2html-exercises--review-patterns (options)
+  "Return the compiled review label globs from OPTIONS."
+  (mapcar #'wildcard-to-regexp (gethash "reviewLabels" options)))
+
+(defun tex2html-exercises--review-p (label patterns)
+  "Return non-nil if LABEL matches one of the compiled PATTERNS."
+  (let ((case-fold-search nil))
+    (seq-some (lambda (pattern) (string-match-p pattern label)) patterns)))
+
 (defun tex2html-exercises-annotate (_auxfile)
-  "Attach progress IDs to labeled exercise environments on the current page."
+  "Attach progress IDs and mark review exercises on the current page."
   (let* ((options (gethash "exercises" tex2html-active-modules))
          (environments (gethash "environments" options '["problem" "exercise"]))
+         (review-patterns (tex2html-exercises--review-patterns options))
          (seen (make-hash-table :test 'equal))
          (json-encoding-pretty-print nil))
     (goto-char (point-min))
@@ -17,17 +27,21 @@
           (if (or (null anchor) (string-empty-p anchor))
               (message "Warning: an unlabeled %s in %s needs a LaTeX label for progress tracking"
                        kind tex2html-source-file)
-            (let ((ids (if preset
-                           (json-parse-string (xml-substitute-special preset))
-                         (vector (concat tex2html-source-file "#"
-                                         (xml-substitute-special anchor))))))
+            (let* ((label (xml-substitute-special anchor))
+                   (ids (if preset
+                            (json-parse-string (xml-substitute-special preset))
+                          (vector (concat tex2html-source-file "#" label))))
+                   (review (tex2html-exercises--review-p label review-patterns)))
               (seq-doseq (id ids)
                 (when (gethash id seen)
                   (error "Duplicate progress ID %s in %s" id tex2html-source-file))
                 (puthash id t seen))
-              (unless preset
+              (when (or (not preset) review)
                 (backward-char)
-                (insert " data-progress-ids=\"" (xml-escape-string (json-encode ids)) "\"")
+                (unless preset
+                  (insert " data-progress-ids=\"" (xml-escape-string (json-encode ids)) "\""))
+                (when review
+                  (insert " data-progress-review=\"\""))
                 (forward-char)))))))))
 
 (add-hook 'tex2html-postprocess-html-functions #'tex2html-exercises-annotate)
@@ -115,6 +129,30 @@ Cache the progress data read from note pages in SHEETS."
               "\" data-sheet-problems=\"" (xml-escape-string (json-encode (cdr sheet))) "\"")
       (forward-char))))
 
+(defun tex2html-exercises--index-review (linked-sheets)
+  "Publish review labels and their progress IDs for the index.
+Use listing entries for the paginated index and include LINKED-SHEETS."
+  (when-let* ((options (gethash "exercises" tex2html-active-modules))
+              (patterns (tex2html-exercises--review-patterns options)))
+    (let ((sheets (delq nil (hash-table-values linked-sheets)))
+          reviews)
+      (with-temp-buffer
+        (insert-file-contents "listing.json")
+        (seq-doseq (entry (json-parse-buffer))
+          (when-let* ((progress (gethash "sheetProgress" entry)))
+            (push (cons progress (gethash "sheetProblems" entry)) sheets))))
+      (dolist (sheet sheets)
+        (cl-loop for ids across (car sheet)
+                 for problem across (cdr sheet)
+                 for label = (aref problem 0)
+                 when (tex2html-exercises--review-p label patterns)
+                 do (push (vector label ids) reviews)))
+      (when reviews
+        (tex2html-insert-head
+         "<meta name=\"tex-site:review-problems\" content=\""
+         (xml-escape-string (json-encode (vconcat (delete-dups (nreverse reviews)))))
+         "\">\n")))))
+
 (defun tex2html-exercises-index-annotate ()
   "Add progress data to eligible index links to opted-in built sheets."
   (let* ((chapters-only (tex2html-exercises--chapter-links-p))
@@ -145,7 +183,8 @@ Cache the progress data read from note pages in SHEETS."
                              (and first-link (equal path href) (member page chapter-pages))
                              (member "tex-site-exercises-index-link"
                                      (split-string (or (tex2html-html-attribute "class" tag) "")))))
-                (tex2html-exercises--index-link-attributes page sheets))))))))))
+                (tex2html-exercises--index-link-attributes page sheets))))))))
+    (tex2html-exercises--index-review sheets)))
 
 (when (and tex2html-active-modules (not tex2html-source-file))
   (add-hook 'tex2html-index-listing-entry-functions #'tex2html-exercises--listing-entry)

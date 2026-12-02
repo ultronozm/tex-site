@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add `modules.exercises.reviewLabels` to track review exercises separately
+  from ordinary sheet, index, and flowchart completion counts.
+
 ## 1.3.1 (2026-12-02)
 
 - Let stable tags load enabled browser modules and their configuration on

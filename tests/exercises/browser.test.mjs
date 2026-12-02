@@ -362,6 +362,50 @@ test("the default client uses only local state and restores a deliberate reading
   assert.deepEqual(browser.errors, []);
 });
 
+test("review exercises keep progress and destinations outside ordinary completion counts", {timeout: 30000}, async t => {
+  const browser = await openBrowser(t, site({sync: false, feedback: false, review: true}));
+  const chart = "[data-flowchart-progress]";
+  const sheet = root + "sheet.html#pr:four";
+  const index = root + "index.html";
+  const savedSolution = "A solution to the review problem.";
+  await seed(browser, {[done(0)]: "1", [done(1)]: "1", [done(2)]: "1"});
+  async function checkIndexCount() {
+    await browser.go(index, progressPanel);
+    assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll("a[data-sheet-progress] + .progress-count")]
+      .map(count => [count.textContent, count.classList.contains("progress-complete")])`), [
+      ["3/3", true], ["3/3", true], ["3/3", true],
+    ]);
+    assert.equal(await browser.text(chart + " title"), "Chapter progress (3 of 3 done)");
+    assert.equal(await browser.evaluate(`document.querySelector("${chart}").dataset.completion`), "done");
+  }
+  await checkIndexCount();
+  await browser.go(sheet, mark(3));
+  assert.equal(await browser.text("h1 .progress-count"), "3 of 3 done");
+  assert.equal(await browser.text(chart + " title"), "Chapter progress (3 of 3 done)");
+  assert.equal(await browser.evaluate(`document.querySelector('${mark(3)}').getAttribute("aria-pressed")`), "false");
+  await browser.click(problem(3) + " .problem-solution > button.solution-link:not([hidden])");
+  await browser.fill(textarea(3), savedSolution);
+  await browser.click(mark(3));
+  assert.equal(await browser.text("h1 .progress-count"), "3 of 3 done");
+  assert.equal(await browser.text(chart + " title"), "Chapter progress (3 of 3 done)");
+
+  await checkIndexCount();
+  assert.equal(await browser.evaluate("document.querySelector('.reading-continue a').hash"), "#pr%3Afour");
+  assert.equal(await browser.evaluate("document.querySelector('.progress-orphans').hidden"), true);
+  const backup = await exported(browser);
+  assert.ok(backup.done.includes(ids[3][0]));
+  assert.equal(backup.solutions[ids[3][0]], savedSolution);
+  await browser.click("[data-export-solutions]");
+  const {contents} = await browser.evaluate("downloads.at(-1)");
+  assert.match(contents, /Chapter 1, Problem 4\]\(<[^>]+#pr%3Afour>\)/);
+  assert.ok(contents.includes(savedSolution));
+  await browser.go(sheet, mark(3));
+  assert.equal(await browser.stored(done(3)), "1");
+  assert.equal(await browser.stored(solution(3)), savedSolution);
+  assert.equal(await browser.evaluate(`document.querySelector('${mark(3)}').getAttribute("aria-pressed")`), "true");
+  assert.deepEqual(browser.errors, []);
+});
+
 test("index, reading cards, and hint controls can be configured independently", {timeout: 30000}, async t => {
   const web = site({sync: false, feedback: false, options: {indexPanel: false, readingCards: false}});
   const browser = await openBrowser(t, web);

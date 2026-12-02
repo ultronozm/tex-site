@@ -11,6 +11,7 @@
   "modules": {
     "exercises": {
       "documents": ["exercises.tex"],
+      "reviewLabels": ["pr:back-*"],
       "feedback": {"providers": ["anthropic", "openai"]}
     }
   }

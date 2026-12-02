@@ -710,3 +710,45 @@
         (while (re-search-forward "<a [^>]+data-sheet-progress=[^>]+>\\([^<]+\\)</a>" nil t)
           (push (match-string 1) annotated))
         (should (equal (nreverse annotated) '("First" "Nested" "Overview")))))))
+
+(ert-deftest tex2html-exercises-review-labels-preserve-progress-and-destinations ()
+  (tex2html-test--in-content-root
+    (should (zerop (call-process "git" nil nil nil "init" "-q")))
+    (tex2html-test--write "sheet.tex" "\\title{Review labels}")
+    (should (zerop (call-process "git" nil nil nil "add" "--" "sheet.tex")))
+    (let ((body (concat
+                 "<div class=\"problem\" id=\"pr:back-a1&amp;\" "
+                 "data-progress-ids=\"[&quot;TAG&quot;,&quot;old&quot;]\"><p><strong>Problem 1</strong></p></div>\n"
+                 "<div class=\"exercise\" id=\"pr:Back-a2&amp;\"><p><strong>Exercise 2</strong></p></div>\n"
+                 "<div class=\"problem\" id=\"pr:back-a3&amp;extra\"><p><strong>Problem 3</strong></p></div>"))
+          (index-marker "<meta name=\"tex-site:review-problems\"[^>]*>")
+          original-listing)
+      (dolist (options '("" ",\"reviewLabels\":[\"pr:back-[ab]?&\"]"))
+        (tex2html-test--write
+         "config.json"
+         (concat "{\"modules\":{\"exercises\":{\"documents\":[\"*\"]" options "}}}"))
+        (let ((sheet (tex2html-test--page "sheet.tex" body)))
+          (tex2html-test--write "sheet.html" sheet)
+          (tex2html-make-index)
+          (let ((index (tex2html-test--read "index.html"))
+                (listing (tex2html-test--read "listing.json")))
+            (if (string-empty-p options)
+                (progn
+                  (setq original-listing listing)
+                  (should-not (string-search "data-progress-review" sheet))
+                  (should-not (string-match-p index-marker index)))
+              (with-temp-buffer
+                (insert sheet)
+                (goto-char (point-min))
+                (should (re-search-forward "<div[^>]* data-progress-review=\"\"[^>]*>" nil t))
+                (let ((tag (match-string 0)))
+                  (should (equal (tex2html-html-attribute "id" tag) "pr:back-a1&amp;"))
+                  (should (equal (tex2html-html-attribute "data-progress-ids" tag)
+                                 "[&quot;TAG&quot;,&quot;old&quot;]")))
+                (should-not (search-forward "data-progress-review" nil t)))
+              (should (equal listing original-listing))
+              (should (string-match index-marker index))
+              (should (equal (json-parse-string
+                              (xml-substitute-special
+                               (tex2html-html-attribute "content" (match-string 0 index))))
+                             [["pr:back-a1&" ["TAG" "old"]]])))))))))

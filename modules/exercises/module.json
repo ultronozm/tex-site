@@ -8,6 +8,7 @@
   "index": true,
   "options": {
     "environments": "strings",
+    "reviewLabels": "strings",
     "hints": "document-switch",
     "readingCards": "document-switch",
     "indexPanel": "boolean",
