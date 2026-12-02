@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 (2026-12-02)
 
 - Add the chapters module for numbering notes from an Org index and
   maintaining a LaTeX input that keeps the same numbers in offline builds.
