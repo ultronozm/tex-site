@@ -34,7 +34,8 @@ All keys below are inside `site`.
 | `email` | String | Unset | Fills `#+EMAIL:` of the default index page. Leave it unset to publish no address. |
 | `githubRepository` | String | Unset | `"OWNER/REPO"` enables history links on TeX and Org notes and supplies a fallback for `site.id`. |
 | `sourceBranch` | String | `"main"` | `"notes"` changes the branch in history links. Set the workflow trigger separately. |
-| `commentsScript` | String | Empty in the core | `"<script src=\"discussion.js\" defer></script>"` inserts raw HTML before the closing body tag of note pages. Use a trusted snippet and commit any local script it uses. |
+| `assets` | Array of strings | `[]` | `["assets/notes.css", "assets/notes.js"]` adds CSS and deferred JavaScript to every TeX page after module assets. Each path must name an existing site-relative `.css` or `.js` file. Commit the files to publish them. |
+| `commentsScript` | String | Empty in the core | Deprecated and still honoured in v1. Inserts raw HTML before the closing body tag of note pages. Use the comments module for giscus, or `site.assets` for local browser scripts. |
 
 If `site.id` is absent or empty, the engine uses the repository name from
 `site.githubRepository`, then an ASCII lowercase hyphenated slug of
@@ -43,7 +44,9 @@ origin. Renaming a repository or changing a title can change a derived ID.
 Changing the ID or origin makes existing exercise progress unavailable
 under the new namespace.
 
-Exercises use `localStorage` keys `${site.id}:done:${id}`,
+Exercises require an explicit nonempty `site.id` because all Pages project
+sites of an owner share a browser storage origin. They use `localStorage`
+keys `${site.id}:done:${id}`,
 `${site.id}:solution:${id}`, and `${site.id}:statement:${id}`.
 The default exercise ID is the source basename and label, such as
 `parity.tex#ex:sum`. Reference previews use a tab-scoped
@@ -91,22 +94,20 @@ commands use your installed TeX Live and packages.
 | `build.afterConvert` | String | `""` | `"python3 scripts/annotate.py {tex}"` runs after each successful TeX compile and conversion, including a retry or cross-reference pass. It also runs for `tex-site convert`. |
 | `build.deploy` | Array of strings | `[]` | `["generated/*.json", "assets/*.svg"]` adds matching files to the deploy snapshot and keeps matching generated files in preview. |
 | `build.rebuildAllOn` | Array of strings | `[]` | `["scripts/**", "shared/preamble.tex"]` rebuilds all eligible notes when change detection finds a matching path. |
+| `build.ignore` | Array of strings | `["*.md", ".github/**", "LICENSE*"]` | Changed paths matching these globs do not trigger the unknown-change fallback. A supplied list replaces the defaults. |
 
 `build.elisp` entries must name existing files relative to the content root.
-During TeX conversion, the engine loads active module Elisp, then site Elisp.
-After core postprocessing, site functions on
-`tex2html-postprocess-html-functions` receive the aux filename in the HTML
-buffer. Module hooks run next, then the converter injects the module assets.
-For the index, site Elisp can set `tex2html-index-export-options`.
+See the [public Elisp API](extending.md) for when the engine loads these
+files and runs their hooks.
 
 `build.deploy` uses Git path patterns relative to the content root. The
 engine force-adds matching files, including ignored ones. Use specific
 patterns. Absolute patterns, `..` path components, and leading `:` are
 rejected. All tracked files already belong to the snapshot.
 
-`build.rebuildAllOn` matches case-sensitive Python shell patterns against
-changed relative paths. `*` can span directory separators. The rule applies
-when a base commit or preview supplies changed paths.
+`build.rebuildAllOn` and `build.ignore` match case-sensitive Python shell
+patterns against changed relative paths. `*` can span directory separators.
+See the [planning rules](building.md#plan-the-build).
 
 ### Shell hooks
 
@@ -128,8 +129,8 @@ A failed `after` or `final` command is recorded in the summary, and the
 build continues. A failed `afterConvert` marks the note as failed for
 the next build and keeps the generated output. These failures return
 status 1 for a completed build. The Action deploys the snapshot and
-then fails the run. A local preview keeps its previous published
-`_site` if the build fails.
+then fails the run. Preview likewise publishes a completed build with
+failures, returning status 1. A stopped build keeps the previous `_site`.
 
 ## Modules
 
@@ -154,6 +155,6 @@ browser behavior.
 
 The comments widget checks required values in the browser and stays hidden
 if they are missing or invalid. Set `site.commentsScript` to `""` when
-using the comments module to keep a single widget. The converter also
-honours a `documents` glob array on other modules. The CLI validator
-warns about that key outside `modules.exercises`.
+using the comments module to keep a single widget. Every module accepts
+a `documents` glob array. Omitting it enables the module on every TeX
+page if its manifest allows omission. An empty array matches no pages.

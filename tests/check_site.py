@@ -117,6 +117,12 @@ def main():
     assert metadata["configSha256"] == sha256((root / "config.json").read_bytes()).hexdigest()
     assert metadata["modules"] == ["exercises"]
     assert not metadata["failedDocuments"]
+    if not args.legacy_engine:
+        assert re.fullmatch(r"[a-f0-9]{64}", metadata["engineSha256"])
+        assert metadata["documents"] == ["a.tex", "b.tex", "exercises.tex", "notes.org"]
+        assert {"b.tex", "refs.bib"} <= set(metadata["inputs"]["b.tex"])
+        assert all(not path.endswith(".aux") for path in metadata["inputs"]["b.tex"])
+        assert metadata["inputs"]["exercises.tex"] == ["exercises.tex"]
     print("Index, listing and build.json written.")
 
     check_incremental_build(root)

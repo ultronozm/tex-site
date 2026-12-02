@@ -9,10 +9,10 @@
     (goto-char (point-min))
     (while (re-search-forward "<div\\b[^>]*>" nil t)
       (let* ((tag (match-string 0))
-             (classes (split-string (or (tex2html--html-attribute "class" tag) "")))
+             (classes (split-string (or (tex2html-html-attribute "class" tag) "")))
              (kind (cl-find-if (lambda (class) (seq-contains-p environments class)) classes))
-             (anchor (tex2html--html-attribute "id" tag))
-             (preset (tex2html--html-attribute "data-progress-ids" tag)))
+             (anchor (tex2html-html-attribute "id" tag))
+             (preset (tex2html-html-attribute "data-progress-ids" tag)))
         (when kind
           (if (or (null anchor) (string-empty-p anchor))
               (message "Warning: an unlabeled %s in %s needs a LaTeX label for progress tracking"

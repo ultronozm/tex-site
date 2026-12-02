@@ -23,13 +23,29 @@ yax
 """.splitlines()
 
 STRINGS = [str]
+MODULES_DIRECTORY = Path(__file__).resolve().parent.parent / "modules"
+OPTION_TYPES = {"string": str, "strings": STRINGS}
+
+
+def module_registry(directory):
+    """Read the manifests shared by the CLI and the converter."""
+    return {
+        file.parent.name: json.loads(file.read_bytes())
+        for file in sorted(directory.glob("*/module.json"))
+    }
+
+
+MODULES = module_registry(MODULES_DIRECTORY)
 SCHEMA = {
     "exclude": STRINGS,
     "boxed-environments": STRINGS,
-    "site": dict.fromkeys(
-        ("id", "title", "author", "email", "githubRepository", "sourceBranch", "commentsScript"),
-        str,
-    ),
+    "site": {
+        **dict.fromkeys(
+            ("id", "title", "author", "email", "githubRepository", "sourceBranch", "commentsScript"),
+            str,
+        ),
+        "assets": STRINGS,
+    },
     "latex": {
         "shellEscape": bool,
         "texlive": {"version": str, "packages": STRINGS},
@@ -42,12 +58,7 @@ SCHEMA = {
         "afterConvert": str,
         "deploy": STRINGS,
         "rebuildAllOn": STRINGS,
-    },
-    "modules": {
-        "reference-previews": {},
-        "comments": dict.fromkeys(
-            ("repo", "repoId", "category", "categoryId", "mapping", "theme", "lang"), str),
-        "exercises": {"documents": STRINGS, "environments": STRINGS},
+        "ignore": STRINGS,
     },
 }
 
@@ -76,6 +87,22 @@ def validate(value, schema, location, errors):
         errors.append(f"{location}: expected {expected}")
 
 
+def validate_site_settings(config, root, errors):
+    site = config.get("site", {})
+    for asset in site.get("assets", []):
+        path = Path(asset)
+        if (path.is_absolute() or ".." in path.parts or path.suffix not in {".css", ".js"}
+                or not (root / path).is_file()
+                or not (root / path).resolve().is_relative_to(root.resolve())):
+            errors.append(f"config.json.site.assets: expected an existing site-relative CSS or JS file: {asset}")
+    for name, options in config.get("modules", {}).items():
+        manifest = MODULES.get(name)
+        if manifest and manifest.get("requiresDocuments") and not options.get("documents"):
+            errors.append(f"config.json.modules.{name}.documents: expected a nonempty array")
+    if "exercises" in config.get("modules", {}) and not site.get("id", "").strip():
+        errors.append("config.json.site.id: set a nonempty storage namespace when exercises are enabled")
+
+
 def read_config(path=Path("config.json")):
     """Return parsed settings and the exact bytes used for build invalidation."""
     try:
@@ -88,12 +115,18 @@ def read_config(path=Path("config.json")):
         raise ConfigError(f"{path}: {error}") from error
 
     errors = []
-    validate(config, SCHEMA, "config.json", errors)
+    modules = {
+        name: {
+            **{key: OPTION_TYPES[kind] for key, kind in manifest.get("options", {}).items()},
+            "documents": STRINGS,
+        }
+        for name, manifest in MODULES.items()
+    }
+    validate(config, {**SCHEMA, "modules": modules}, "config.json", errors)
+    if not errors:
+        validate_site_settings(config, path.parent, errors)
     if errors:
         raise ConfigError("\n".join(errors))
-    exercises = config.get("modules", {}).get("exercises")
-    if exercises is not None and not exercises.get("documents"):
-        raise ConfigError("config.json.modules.exercises.documents: expected a nonempty array")
     return config, raw
 
 

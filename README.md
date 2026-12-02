@@ -55,6 +55,7 @@ stable to preserve their URLs and fragments.
 - [Configuration reference](docs/config.md)
 - [Build process and CLI](docs/building.md)
 - [Modules](docs/modules.md) and [HTML contract](docs/html-contract.md)
+- [Extend TeX HTML with Emacs Lisp](docs/extending.md)
 - [Migration and upgrades](docs/upgrading.md)
 - [Example site](example/README.md)
 - [Engine maintenance](AGENTS.md) and [changelog](CHANGELOG.md)

@@ -145,7 +145,8 @@ Return nil and leave point unchanged if there is no balanced group."
     (buffer-string)))
 
 (defun tex2html-label-number-hash-table (aux-file)
-  "Return a hash table mapping labels in AUX-FILE to their LaTeX numbers."
+  "Return a hash table mapping labels in AUX-FILE to their LaTeX numbers.
+Return an empty table if the file is unreadable."
   (let ((hash (make-hash-table :test 'equal)))
     (when (file-readable-p aux-file)
       (with-temp-buffer
@@ -162,8 +163,6 @@ Return nil and leave point unchanged if there is no balanced group."
                                 (tex2html--read-tex-group))))
             (puthash label (tex2html--unwrap-tex-group number) hash)))))
     hash))
-
-(defalias 'label-number-hash-table #'tex2html-label-number-hash-table)
 
 (defun tex2html--label-number (labels label)
   "Return LABEL's number in LABELS if it is nonempty."
@@ -255,10 +254,11 @@ whatever its caption holds."
   "<span\\b[^>]* class=\"math display\"[^>]*>"
   "Opening tag of a display equation in Pandoc's HTML.")
 
-(defun tex2html--html-attribute (name tag)
-  "Return the escaped value of the double-quoted HTML attribute NAME in TAG."
+(defun tex2html-html-attribute (name tag)
+  "Return the escaped value of double-quoted attribute NAME in TAG, or nil."
   (save-match-data
-    (when (string-match (concat "[[:space:]]" name "=\"\\([^\"]*\\)\"") tag)
+    (when (string-match (concat "[[:space:]]" (regexp-quote name)
+                                "=\"\\([^\"]*\\)\"") tag)
       (match-string 1 tag))))
 
 (defun tex2html--display-rows (end outer rows-p)
@@ -370,7 +370,7 @@ LABEL-NUMBER-HASH maps labels to numbers LaTeX assigned them."
            (body-end (search-forward "</span>" nil t)))
       (when body-end
         (let* ((end (copy-marker body-end))
-               (id (tex2html--html-attribute "id" tag))
+               (id (tex2html-html-attribute "id" tag))
                (labels (tex2html--label-display body-beg (- body-end 7)
                                                 label-number-hash)))
           (when (and labels (not id))
@@ -401,16 +401,16 @@ environments.  Unlabeled headings keep Pandoc's numbering."
     (goto-char (point-min))
     (while (re-search-forward "<div\\b[^>]*>" nil t)
       (let* ((tag (match-string 0))
-             (id (tex2html--html-attribute "id" tag))
-             (classes (tex2html--html-attribute "class" tag))
+             (id (tex2html-html-attribute "id" tag))
+             (classes (tex2html-html-attribute "class" tag))
              (kind (cl-find-if (lambda (class) (member class environments))
                                (split-string (or classes "")))))
         (when (and id (not (string-empty-p id)) kind)
           (let ((number (tex2html--label-number labels (xml-substitute-special id))))
             (backward-char)
-            (unless (tex2html--html-attribute "data-tex-kind" tag)
+            (unless (tex2html-html-attribute "data-tex-kind" tag)
               (insert " data-tex-kind=\"" (xml-escape-string kind) "\""))
-            (when (and number (not (tex2html--html-attribute "data-tex-number" tag)))
+            (when (and number (not (tex2html-html-attribute "data-tex-number" tag)))
               (insert " data-tex-number=\"" (xml-escape-string number) "\""))
             (forward-char)
             (when (and number
@@ -540,7 +540,7 @@ alone or in fragments converted without the preamble."
     (goto-char (point-min))
     (while (re-search-forward "<h[1-6]\\b[^>]*>\\(\\(?:.\\|\n\\)*?\\)</h[1-6]>" nil t)
       (let* ((tag (buffer-substring-no-properties (match-beginning 0) (match-beginning 1)))
-             (id (tex2html--html-attribute "id" tag)))
+             (id (tex2html-html-attribute "id" tag)))
         (when id
           (let* ((number (tex2html--label-number labels (xml-substitute-special id)))
                  (heading (concat (when number (concat "§" (xml-escape-string number) ". "))
@@ -775,10 +775,11 @@ if (toggleAll) toggleAll.addEventListener(\"click\", function(e) {
         (progn
           (goto-char (match-beginning 0))
           (insert link))
-      (tex2html--insert-head link))))
+      (tex2html-insert-head link))))
 
-(defun tex2html--insert-head (&rest markup)
-  "Insert MARKUP at the end of the current HTML document's head."
+(defun tex2html-insert-head (&rest markup)
+  "Insert MARKUP strings before the closing head tag, preserving point.
+If the current buffer has no </head>, do nothing."
   (save-excursion
     (goto-char (point-min))
     (when (search-forward "</head>" nil t)
@@ -962,7 +963,7 @@ if (toggleAll) toggleAll.addEventListener(\"click\", function(e) {
 
 (defun tex2html--inject-module-assets (config manifests)
   "Publish page configuration and inject assets for active MANIFESTS."
-  (tex2html--insert-head
+  (tex2html-insert-head
    "<script type=\"application/json\" id=\"tex-site-config\">"
    (tex2html--script-json
     (list (cons "site" (list (cons "id" (tex2html--site-id config))))
@@ -970,10 +971,14 @@ if (toggleAll) toggleAll.addEventListener(\"click\", function(e) {
    "</script>\n")
   (dolist (module manifests)
     (seq-doseq (asset (gethash "assets" (cdr module)))
-      (let ((url (xml-escape-string (concat "tex-site/" (car module) "/" asset))))
-        (pcase (file-name-extension asset)
-          ("css" (tex2html--insert-head "<link rel=\"stylesheet\" href=\"" url "\">\n"))
-          ("js" (tex2html--insert-head "<script src=\"" url "\" defer></script>\n")))))))
+      (tex2html--insert-asset (concat "tex-site/" (car module) "/" asset)))))
+
+(defun tex2html--insert-asset (file)
+  "Link site-relative CSS or JavaScript FILE in the current HTML head."
+  (let ((url (mapconcat #'url-hexify-string (split-string file "/") "/")))
+    (pcase (file-name-extension file)
+      ("css" (tex2html-insert-head "<link rel=\"stylesheet\" href=\"" url "\">\n"))
+      ("js" (tex2html-insert-head "<script src=\"" url "\" defer></script>\n")))))
 
 (defun tex2html-postprocess-file (html-file tex-file)
   "Postprocess standalone Pandoc HTML-FILE for TEX-FILE in the content root.
@@ -990,7 +995,7 @@ Run core steps, site and module hooks, and then inject active assets."
     (with-temp-buffer
       (insert-file-contents html-file)
       (tex2html-add-style-to-html-head)
-      (tex2html--insert-head "<meta name=\"tex-site:source\" content=\""
+      (tex2html-insert-head "<meta name=\"tex-site:source\" content=\""
                              (xml-escape-string tex2html-source-file) "\">\n")
       (tex2html-add-comment-script)
       (tex2html-add-tex-pdf-links tex-file)
@@ -998,6 +1003,9 @@ Run core steps, site and module hooks, and then inject active assets."
              (append tex2html-postprocess-html-functions module-hooks)))
         (tex2html-postprocess-html-buffer aux-file nil tex-file))
       (tex2html--inject-module-assets config manifests)
+      (when-let* ((site (gethash "site" config)))
+        (seq-doseq (asset (gethash "assets" site))
+          (tex2html--insert-asset asset)))
       (write-region nil nil html-file nil 'silent))))
 
 (defun tex2html-convert-file (&optional filename out-dir out-filename)
@@ -1315,13 +1323,13 @@ The check is warning-only; it returns the number of issues found."
 
 (defun tex2html--listing-entry (filename type)
   "Return a listing entry for FILENAME of TYPE."
-  (let* ((created (czm/format-git-time-string
-                   (shell-command-to-string
-                    (concat "git log --format=%aI -- " filename
-                            " | tail -1"))))
-         (modified (czm/format-git-time-string
-                    (shell-command-to-string
-                     (concat "git log -1 --format=%aI -- " filename))))
+  (let* ((dates (with-temp-buffer
+                  (when (eq 0 (call-process "git" nil '(t nil) nil
+                                           "--literal-pathspecs" "log"
+                                           "--format=%aI" "--" filename))
+                    (split-string (buffer-string) "\n" t))))
+         (created (czm/format-git-time-string (car (last dates))))
+         (modified (czm/format-git-time-string (car dates)))
          (base (file-name-sans-extension filename))
          title abstract source pdf)
     (pcase type
