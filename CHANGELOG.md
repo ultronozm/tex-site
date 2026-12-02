@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 (2026-12-02)
 
 - Add opt-in stable tags with permanent citation pages, registry history checks,
   explicit allocation, and compatible exercise progress IDs.
