@@ -1,0 +1,28 @@
+\documentclass[reqno]{amsart}
+\usepackage{hyperref}
+\usepackage{xr-hyper}
+\externaldocument[A-]{a}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{problem}{Problem}
+
+\begin{document}
+
+\title{Sums of consecutive integers}
+\maketitle
+
+\begin{theorem}\label{thm:sum}
+  The sum of two consecutive integers is odd.
+\end{theorem}
+
+The product is even by Theorem~\ref{A-thm:successors}.  For background on
+divisibility, see \cite[Chapter 1]{HardyWright}.
+
+\begin{problem}\label{prob:ordinary}
+  Determine the parity of the sum of three consecutive integers.
+\end{problem}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\end{document}

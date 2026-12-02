@@ -1,0 +1,17 @@
+{
+  "site": {
+    "id": "tex-site-fixture",
+    "title": "TeX site fixture"
+  },
+  "latex": {
+    "texlive": {
+      "packages": ["scheme-basic", "latexmk", "hyperref", "tools"]
+    }
+  },
+  "modules": {
+    "exercises": {
+      "documents": ["exercises.tex"],
+      "environments": ["problem", "exercise"]
+    }
+  }
+}

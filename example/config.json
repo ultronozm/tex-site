@@ -1,29 +1,14 @@
 {
-  "exclude": [],
-  "boxed-environments": [
-    "theorem",
-    "lemma",
-    "proposition",
-    "definition",
-    "exercise",
-    "example",
-    "hypothesis",
-    "corollary",
-    "remark",
-    "notation",
-    "note",
-    "problem",
-    "question",
-    "answer",
-    "criterion",
-    "summary"
-  ],
   "site": {
-    "title": "TeX notes",
-    "author": "",
-    "email": "",
-    "githubRepository": "",
-    "sourceBranch": "main",
-    "commentsScript": ""
+    "id": "tex-site-example",
+    "title": "TeX site example",
+    "githubRepository": "ultronozm/tex-site",
+    "sourceBranch": "main"
+  },
+  "modules": {
+    "exercises": {
+      "documents": ["exercises.tex"],
+      "environments": ["exercise"]
+    }
   }
 }

@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Check the built basic fixture, then verify that a second build plans no notes."""
+
+import argparse
+from hashlib import sha256
+from html.parser import HTMLParser
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+REPO = Path(__file__).resolve().parents[1]
+LABELS = {
+    "a": ("thm:successors",),
+    "b": ("thm:sum", "prob:ordinary"),
+    "exercises": ("prob:squares", "ex:sum"),
+}
+
+
+def check_statement_numbers(root):
+    for stem, labels in LABELS.items():
+        aux = (root / f"{stem}.aux").read_text(encoding="utf-8")
+        html = (root / f"{stem}.html").read_text(encoding="utf-8")
+        for label in labels:
+            aux_label = re.search(r"\\newlabel\{" + re.escape(label) + r"\}\{\{([^{}]+)\}", aux)
+            assert aux_label, f"{stem}.aux: no number for {label}"
+            heading = re.search(
+                r'<div\b[^>]*\bid="' + re.escape(label) + r'"[^>]*>\s*<p>\s*<strong>([^<]+)</strong>',
+                html,
+            )
+            assert heading, f"{stem}.html: no statement heading for {label}"
+            assert heading[1].split()[-1].rstrip(".") == aux_label[1], (
+                f"{stem}.html: {label} displays {heading[1]!r}, aux has {aux_label[1]!r}"
+            )
+    print("Statement headings match the aux numbers.")
+
+
+class ExercisePage(HTMLParser):
+    def __init__(self, path):
+        super().__init__()
+        self.progress = {}
+        self.assets = set()
+        self.feed(path.read_text(encoding="utf-8"))
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if "data-progress-ids" in attributes:
+            label = attributes.get("id")
+            assert label and label not in self.progress, "expected one progress attribute per label"
+            self.progress[label] = json.loads(attributes["data-progress-ids"])
+        for field in ("href", "src"):
+            asset = attributes.get(field) or ""
+            if asset.startswith("tex-site/exercises/"):
+                self.assets.add(asset)
+
+
+def check_exercises(root):
+    # Stage A supplies per-note module injection and progress annotations.
+    for path in sorted(root.glob("*.html")):
+        page = ExercisePage(path)
+        if path.name == "exercises.html":
+            expected = {label: [f"exercises.tex#{label}"] for label in LABELS["exercises"]}
+            assert page.progress == expected, f"{path.name}: unexpected progress IDs {page.progress}"
+            for suffix in (".css", ".js"):
+                assert any(asset.endswith(suffix) for asset in page.assets), f"missing {suffix} injection"
+            assert all((root / asset).is_file() for asset in page.assets), "missing exercise assets"
+        else:
+            assert not page.progress and not page.assets, f"{path.name}: unexpected exercise controls"
+    print("Exercise controls and assets appear on exercises.html only.")
+
+
+def check_incremental_build(root):
+    result = subprocess.run(
+        [sys.executable, REPO / "bin/tex-site", "build", "--since", "HEAD"],
+        cwd=root, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    assert result.returncode == 0, result.stdout
+    assert "TeX files to build: (none)" in result.stdout, result.stdout
+    assert "Org files to build: (none)" in result.stdout, result.stdout
+    print("A second build with --since HEAD plans no TeX or Org notes.")
+
+
+def check_links(root, legacy_engine):
+    result = subprocess.run(
+        [sys.executable, REPO / "engine/check-site-links.py", root],
+        text=True, stdout=subprocess.PIPE,
+    )
+    print(result.stdout.strip())
+    if legacy_engine and result.returncode == 1:
+        # Stage A removes the importer's xr prefix from the destination fragment.
+        problems = result.stdout.splitlines()[:-1]
+        assert sorted(line.split(": ", 1)[1] for line in problems) == [
+            "missing anchor: a.html#A-thm:successors",
+            "missing anchor: b.html#B-thm:sum",
+        ], result.stdout
+        print("Only the two known legacy xr fragments failed.")
+    else:
+        assert result.returncode == 0, "built-site link check failed"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--legacy-engine", action="store_true",
+                        help="allow known legacy xr fragments and skip Stage A exercise assertions")
+    args = parser.parse_args()
+    root = args.root.resolve()
+
+    assert (root / "index.html").is_file(), "missing index.html"
+    listing = json.loads((root / "listing.json").read_text(encoding="utf-8"))
+    assert {entry["source"] for entry in listing} == {"a.tex", "b.tex", "exercises.tex", "notes.org"}
+    metadata = json.loads((root / "tex-site/build.json").read_text(encoding="utf-8"))
+    assert metadata["engineVersion"] == (REPO / "VERSION").read_text(encoding="utf-8").strip()
+    assert metadata["configSha256"] == sha256((root / "config.json").read_bytes()).hexdigest()
+    assert metadata["modules"] == ["exercises"]
+    assert not metadata["failedDocuments"]
+    print("Index, listing and build.json written.")
+
+    check_incremental_build(root)
+    check_statement_numbers(root)
+    check_links(root, args.legacy_engine)
+    if args.legacy_engine:
+        print("Stage A exercise assertions skipped.")
+    else:
+        check_exercises(root)
+
+
+if __name__ == "__main__":
+    main()

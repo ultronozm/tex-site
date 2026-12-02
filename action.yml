@@ -1,0 +1,97 @@
+name: tex-site
+description: Build TeX and Org notes and deploy a Git snapshot.
+inputs:
+  root:
+    description: Content directory relative to the workspace.
+    default: '.'
+  rebuild-all:
+    description: Rebuild all notes.
+    default: 'false'
+  force:
+    description: Space-separated TeX and Org notes to rebuild.
+    default: ''
+  deploy-branch:
+    description: Branch for the generated snapshot.
+    default: deploy
+  since:
+    description: Base commit for change detection.
+    default: ${{ github.event_name == 'push' && github.event.before || '' }}
+runs:
+  using: composite
+  steps:
+    - name: Read TeX Live settings
+      id: texlive
+      shell: bash
+      env:
+        TEX_SITE_ROOT: ${{ inputs.root }}
+      run: python3 "$GITHUB_ACTION_PATH/bin/tex_site_config.py" "$TEX_SITE_ROOT"
+
+    - name: Install current TeX Live
+      if: steps.texlive.outputs.version == ''
+      uses: TeX-Live/setup-texlive-action@v4
+      with:
+        packages: ${{ steps.texlive.outputs.packages }}
+
+    - name: Install configured TeX Live version
+      if: steps.texlive.outputs.version != ''
+      uses: TeX-Live/setup-texlive-action@v4
+      with:
+        version: ${{ steps.texlive.outputs.version }}
+        packages: ${{ steps.texlive.outputs.packages }}
+
+    - name: Install pandoc 3.12
+      shell: bash
+      run: |
+        "$GITHUB_ACTION_PATH/bin/tex-site-install-pandoc"
+
+    - uses: purcell/setup-emacs@v8.0
+      with:
+        version: '29.4'
+
+    - name: Build site
+      id: build
+      shell: bash
+      env:
+        TEX_SITE_ROOT: ${{ inputs.root }}
+        TEX_SITE_ALL: ${{ inputs.rebuild-all }}
+        TEX_SITE_FORCE: ${{ inputs.force }}
+        TEX_SITE_SINCE: ${{ inputs.since }}
+        TEX_SITE_BRANCH: ${{ inputs.deploy-branch }}
+      run: |
+        git check-ref-format --branch "$TEX_SITE_BRANCH"
+        previous=""
+        if git show-ref --verify --quiet "refs/remotes/origin/$TEX_SITE_BRANCH"; then
+          previous="origin/$TEX_SITE_BRANCH"
+        fi
+        args=(build --root "$TEX_SITE_ROOT" --previous "$previous")
+        if [[ "$TEX_SITE_ALL" == true ]]; then
+          args+=(--all)
+        fi
+        if [[ -n "$TEX_SITE_SINCE" ]]; then
+          args+=(--since "$TEX_SITE_SINCE")
+        fi
+        read -r -a forced <<< "$TEX_SITE_FORCE"
+        if (( ${#forced[@]} )); then
+          args+=(--force "${forced[@]}")
+        fi
+        status=0
+        "$GITHUB_ACTION_PATH/bin/tex-site" "${args[@]}" || status=$?
+        echo "status=$status" >> "$GITHUB_OUTPUT"
+
+    - name: Deploy snapshot
+      if: steps.build.outputs.status == '0' || steps.build.outputs.status == '1'
+      shell: bash
+      env:
+        TEX_SITE_ROOT: ${{ inputs.root }}
+        TEX_SITE_BRANCH: ${{ inputs.deploy-branch }}
+      run: |
+        git config --local user.name "GitHub Actions"
+        git config --local user.email "github-actions[bot]@users.noreply.github.com"
+        "$GITHUB_ACTION_PATH/bin/tex-site" deploy --root "$TEX_SITE_ROOT" --branch "$TEX_SITE_BRANCH" --push
+
+    - name: Report build status
+      if: always() && steps.build.outputs.status != ''
+      shell: bash
+      env:
+        TEX_SITE_STATUS: ${{ steps.build.outputs.status }}
+      run: exit "$TEX_SITE_STATUS"

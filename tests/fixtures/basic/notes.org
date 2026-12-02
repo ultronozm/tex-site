@@ -1,0 +1,6 @@
+#+TITLE: Notes about parity
+#+DESCRIPTION: A short Org note with a link to a TeX statement.
+
+* Products
+
+See [[file:a.html#thm:successors][the theorem on consecutive integers]].
