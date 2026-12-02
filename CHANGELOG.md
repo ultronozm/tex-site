@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-03)
 
 - Add `modules.exercises.reviewLabels` to track review exercises separately
   from ordinary sheet, index, and flowchart completion counts.
