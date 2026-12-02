@@ -152,6 +152,7 @@ See [Modules](modules.md) for examples and browser behavior.
 | `modules.chapters` | Object | Omitted | `{}` enables chapter numbering from the index. |
 | `modules.chapters.index` | String | `"index.org"` | `"reading-order.org"` selects the Org source for chapter numbering.  Site index export still uses `index.org` or the engine template. |
 | `modules.chapters.output` | String | `"chapters.tex"` | `"shared/numbers.tex"` sets the LaTeX table path.  Update your notes' `\input` to match. |
+| `modules.chapters.book` | Object | Omitted | `{"output": "collection.pdf"}` publishes a single [collection PDF](modules.md#collection-pdf). |
 | `modules.reference-previews` | Object | Omitted | `{}` enables previews.  It has no module-specific options. |
 | `modules.comments` | Object | Omitted | `{"repo": "OWNER/REPO", "repoId": "REPO_ID", "category": "General", "categoryId": "CATEGORY_ID"}` enables the discussion widget on TeX pages. |
 | `modules.comments.repo` | String | Required by widget | `"OWNER/REPO"` is the Discussions repository. |
@@ -171,6 +172,6 @@ using the comments module to keep a single widget.  Browser modules accept
 a `documents` glob array.  Omitting it enables the module on every TeX
 page if its manifest allows omission.  An empty array matches no pages.
 
-Chapters accepts only `index` and `output`.  Both paths are relative to the
-site root.  The generated table is a LaTeX input and is excluded from the
-list of notes.  Commit it alongside the index sources.
+The chapters `index` and `output` paths are relative to the site root.
+The generated table is a LaTeX input and is excluded from the list of
+notes.  Commit it alongside the index sources.

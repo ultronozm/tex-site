@@ -7,6 +7,8 @@ import sys
 import uuid
 from urllib.parse import urlsplit
 
+from tex_site_book import validate_book
+
 
 TEXLIVE_PACKAGES = """\
 scheme-basic
@@ -113,6 +115,10 @@ def validate_site_settings(config, root, errors):
         if not site.get("id", "").strip():
             errors.append("config.json.site.id: set a nonempty storage namespace when exercises are enabled")
         validate_exercises(config["modules"]["exercises"], errors)
+    book = config.get("modules", {}).get("chapters", {}).get("book")
+    if book is not None:
+        packages = config.get("latex", {}).get("texlive", {}).get("packages", TEXLIVE_PACKAGES)
+        validate_book(book, set(packages), errors)
 
 
 def validate_exercises(options, errors):

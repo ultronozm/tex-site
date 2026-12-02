@@ -18,6 +18,7 @@ import sys
 import tempfile
 import unicodedata
 
+from tex_site_book import BookError, book_output, build_book, previous_book, removable_book
 from tex_site_chapters import chapter_changes, chapters_output, stale_message, write_changes
 from tex_site_collection import CollectionError, site_path
 from tex_site_config import ConfigError, MODULES, read_config, warn
@@ -594,8 +595,8 @@ def copy_assets(config, previous=None):
     return None
 
 
-def make_index(env):
-    return (emacs_eval("tex2html-make-index", env).returncode == 0
+def make_index(env, macros=None):
+    return (emacs_eval("tex2html-make-index", env, macros).returncode == 0
             and Path("index.html").is_file() and Path("listing.json").is_file())
 
 
@@ -660,6 +661,17 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     prune_orphans(previous, documents, protected)
     selected = plan(args, config, identity, previous, documents,
                     filter(None, map(str.strip, rebuild)), preview_changes)
+    book = config.get("modules", {}).get("chapters", {}).get("book")
+    book_target = book_output(book) if book is not None else None
+    old_book = previous_book(previous)
+    if book_target or old_book:
+        note_pdfs = {Path(name).with_suffix(".pdf").as_posix()
+                     for name in documents | selected if name.endswith(".tex")}
+        book_protected = source_path_guard(tracked | note_pdfs)
+        if book_target and not removable_book(book_target, book_protected):
+            raise SiteError(f"chapters book: output conflicts with a site path: {book_target}")
+        if old_book and old_book != book_target and removable_book(old_book, book_protected):
+            old_book.unlink(missing_ok=True)
     old_contexts = context_paths(previous)
     for path in old_contexts:
         name = path.with_suffix(".tex").name
@@ -700,9 +712,20 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
 
     problems = []
     default_css = copy_assets(config, previous)
+    book_macros = None
+    if book_target:
+        book_macros = temporary / "book-link.org"
+        try:
+            build_book(Path.cwd(), config, documents, book_target, book_macros, DOCUMENT_TIMEOUT)
+        except BookError as error:
+            problems.append(f"Chapters book failed: {error}")
+            if old_book == book_target and removable_book(book_target, book_protected):
+                book_target.unlink(missing_ok=True)
+        else:
+            identity["chapterBook"] = book_target.as_posix()
     for phase in ("after", "index", "final"):
         if phase == "index":
-            if not make_index(env):
+            if not make_index(env, book_macros):
                 problems.append("Index generation failed.")
         else:
             for command in settings.get(phase, []):

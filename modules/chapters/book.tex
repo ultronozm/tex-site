@@ -1,0 +1,28 @@
+\documentclass[11pt]{report}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{pdfpages}
+\usepackage[hidelinks,bookmarksopen,bookmarksopenlevel=0,
+  pdftitle={$title},pdfauthor={$author}]{hyperref}
+\setcounter{tocdepth}{0}
+\pdfstringdefDisableCommands{\def\numberline#1{#1. }}
+\setcounter{secnumdepth}{-2}
+\makeatletter
+\renewcommand*\l@chapter{\@dottedtocline{0}{0em}{2.3em}}
+\makeatother
+\begin{document}
+\pagenumbering{roman}
+\begin{titlepage}
+\centering
+{\Huge $title\par}
+$subtitle
+$opening
+\vfill
+{\small $footer\par}
+\end{titlepage}
+\setcounter{page}{2}
+\pdfbookmark[-1]{Contents}{contents}
+\tableofcontents
+\cleardoublepage
+\pagenumbering{arabic}
+$sheets\end{document}
