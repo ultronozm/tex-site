@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0-rc.1 (2026-12-02)
 
 - Replace the July 2026 fork-and-merge layout with a tagged composite
   Action and a matching local Python CLI.  Child repositories keep their

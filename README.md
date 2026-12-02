@@ -42,7 +42,7 @@ outputs.  Treat everything in the child repository as publishable.
 ## Versions
 
 `ultronozm/tex-site@v1` follows the moving v1 major tag.
-`ultronozm/tex-site@v1.0.0` pins the exact release. tex-site follows
+`ultronozm/tex-site@v1.0.0` pins the exact release.  tex-site follows
 semantic versioning.  Releases within v1 preserve configuration
 compatibility and existing output URLs.  Keep note filenames and labels
 stable to preserve their URLs and fragments.
