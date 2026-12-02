@@ -117,8 +117,10 @@ workflow.
 Save a standalone LaTeX document such as `parity.tex` at the repository
 root.  Give it a simple, stable filename.  It will be published as
 `parity.pdf` and `parity.html`.  Use a title and an optional abstract for
-the index.  Add labels to statements, sections, and equations you want to
-reference.
+the index.  Give every numbered statement a `\label`, as well as the sections
+and equations you refer to: the web page then shows the number LaTeX
+gives it.  Unlabeled statements keep pandoc's own count unless you set
+[`html.numberUnlabeled`](config.md).
 
 ```latex
 \documentclass[reqno]{amsart}
