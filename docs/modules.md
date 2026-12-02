@@ -39,6 +39,7 @@ recovery of solutions whose exercises no longer appear in the collection.
 | `hints` | `true` | Add a hint disclosure to each problem referenced by a description-list item in `\section*{Hints}`.  Use `\item[\ref{LABEL}]` for the item term.  Accepts `true`, `false`, or an exclusion object. |
 | `readingCards` | `true` | Offer a one-at-a-time view that groups each exercise with the preceding exposition.  Accepts `true`, `false`, or an exclusion object. |
 | `indexPanel` | `true` | Generate **Your progress…** on the index, including backup, feedback settings, and sync controls as applicable.  Index links still show counts when the panel is disabled. |
+| `indexLinks` | `"all"` | Annotate every index link to an opted-in sheet.  Set `"chapters"` to show counts on chapter entries only, with the explicit link opt-in described below. |
 | `sync.endpoint` | Unset | URL of the site's independently deployed sync Worker. |
 | `feedback.providers` | `[]` | Enable feedback and copy-prompt controls using `"anthropic"`, `"openai"`, or both.  The first is the default for a new reader. |
 | `feedback.models` | `claude-sonnet-5-5`, `gpt-6.2-sol` | Override the default model ID for each enabled provider, using the provider name as the key.  Readers can choose their own model in the index settings. |
@@ -50,6 +51,16 @@ Use `{"exclude": ["*--overview__workbook.tex"]}` for `readingCards` or
 case-sensitive and use the same syntax as `documents`.  Sheets with reading
 cards disabled still record the current exercise from the URL fragment for
 the index's **Continue** link.
+
+With `"indexLinks": "chapters"`, a list item's first link can show a count
+when it points to an opted-in TeX note without a fragment or query.  If
+[chapters](#chapters) is enabled, the note must also belong to its collection,
+including chapters from Org includes or a configured chapter index.  The
+generated table used when there is no site index has no chapter entries.
+To show a count on an individual link outside the chapter list, give it the
+`tex-site-exercises-index-link` class.  In Org, put
+`#+ATTR_HTML: :class tex-site-exercises-index-link` before a paragraph whose
+first link is the one you want to annotate.
 
 ### Reader storage and backups
 
@@ -116,9 +127,16 @@ only public prompt text and model IDs in site configuration.
 ## Reference previews
 
 Hover over a reference or focus it with the keyboard to preview a linked
-statement, equation, section heading and first paragraph, bibliography entry,
-or footnote.  Press Escape to dismiss the preview.  For math previews, MathJax
-uses the current page's TeX macros.
+statement, equation, section, chapter, bibliography entry, or footnote.
+Press Escape to dismiss the preview.  Section previews include the heading and
+first paragraph.  Chapter previews use a note's first paragraph and the
+context `Chapter N, Title`.  To supply the chapter number, use
+`\label{chap}` on the note's LaTeX chapter counter, for example
+`\refstepcounter{chap}\label{chap}` after `\maketitle` for a custom `chap`
+counter.  Links to `#chap` and
+unfragmented links in a `.used-in` backlink block open chapter previews.
+Cross-page previews use the destination's chapter context when available and
+render math with the destination's TeX macros from the converter.
 
 ```json
 {
@@ -128,12 +146,13 @@ uses the current page's TeX macros.
 }
 ```
 
-Cross-page previews fetch same-origin HTML pages
-when a reader hovers over or focuses a link to a fragment.  A server may log
-these requests in the same way it logs visits.  The browser caches fetched HTML
+Cross-page previews fetch same-origin HTML when a reader hovers over or focuses
+a reference or backlink.  A server may log these requests in the same way it
+logs visits.  The browser caches fetched HTML
 in memory and, when available, in `sessionStorage` under
 `${site.id}:reference-page:${url}`.  Session storage is scoped to the origin and
-tab session.  The module sends no data to an external preview service.
+tab session.  The module refreshes older cache entries once to pick up current
+chapter metadata.  Links in a preview can lead to external sites when clicked.
 
 ## Comments
 
@@ -150,6 +169,7 @@ into the module configuration.
       "repoId": "REPOSITORY_ID",
       "category": "General",
       "categoryId": "CATEGORY_ID",
+      "transport": "iframe",
       "mapping": "pathname",
       "theme": "preferred_color_scheme",
       "lang": "en"
@@ -161,12 +181,32 @@ into the module configuration.
 All options are strings.  `repo`, `repoId`, `category`, and `categoryId` are
 required.  `mapping` defaults to `pathname` and also accepts `url`, `title`, and
 `og:title`.  `theme` defaults to `preferred_color_scheme` and `lang` to `en`.
+The optional giscus settings are `strict` (`"0"` by default), `reactionsEnabled`
+(`"1"`), `emitMetadata` (`"0"`), and `inputPosition` (`"bottom"` or `"top"`).
 
-The module has no browser storage of its own.  Opening the disclosure contacts
-giscus.app, which receives the page information needed to look up its
-discussion and handles sign-in.  Comments are stored in the repository's
-GitHub Discussions.  Leave the deprecated `site.commentsScript` empty when using
-this module so the page has one discussion widget and loads it on demand.
+`transport` defaults to `"script"`, which loads giscus's client script.
+`"iframe"` loads the widget directly in a frame.  With the pathname mapping,
+the term is the URL pathname with its leading slash and final file extension
+removed, for example `notes/sheet` for `/notes/sheet.html` and `index` for `/`.
+For iframe transport on a site with a Content Security Policy, allow
+`https://giscus.app` in `frame-src`.  Remove `site.commentsScript` when switching
+to the module.
+
+Opening **Discussion** contacts giscus.app.  Giscus receives the configured
+repository and category, the mapping term, the page URL and backlink, widget
+settings, any saved giscus sign-in session, and request metadata such as the
+reader's IP address and browser headers.
+In iframe mode, the page URL excludes the fragment and the OAuth callback
+parameter.  Other query parameters are included.  The script transport can
+also send page metadata such as the description.  When GitHub sign-in returns
+to the iframe transport, the module stores the token as `giscus-session` in
+local storage for the site origin, removes the callback parameter, and opens
+**Discussion** again.  A sign-out or rejected session clears that key.
+
+Giscus looks up threads through GitHub Discussions.  Signing in authorizes the
+giscus GitHub app to post on the reader's behalf.  Comments and reactions are
+stored in the configured repository's Discussions.  If a thread is missing,
+the first comment or reaction can create it.  [Giscus documentation](https://github.com/giscus/giscus#how-it-works)
 
 ## Chapters
 

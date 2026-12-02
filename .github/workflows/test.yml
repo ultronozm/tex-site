@@ -31,6 +31,8 @@ jobs:
           node-version: '26'
       - name: Test exercises in Node and Chrome
         run: node --test tests/exercises/*.test.mjs
+      - name: Test reference previews and comments in Chrome
+        run: node --test tests/modules/*.test.mjs
 
       - name: Read TeX Live settings
         id: texlive

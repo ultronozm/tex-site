@@ -92,6 +92,14 @@ sheet's progress ID arrays) and `data-sheet-problems` (the corresponding
 `[anchor, heading]` pairs).  The default index obtains these from the optional
 `sheetProgress` and `sheetProblems` fields of the listing entry.  Sheets that
 publish feedback context have an alternate `text/plain` link to `STEM.txt`.
+With the optional chapter-link filter, the index adds these attributes to
+chapter entries and links explicitly marked for exercise counts.
+
+On TeX pages opted into reference previews, an aux label named `chap` adds
+`<meta name="tex-site:chapter" content="NUMBER">` to the head.  The module
+uses the note title and the first paragraph after `#title-block-header` to
+preview this chapter.  Same-origin note links in a `.used-in` backlink block
+can also preview that chapter without a fragment.
 
 ## Index, listing and links
 

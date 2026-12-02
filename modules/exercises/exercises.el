@@ -81,32 +81,71 @@
 (defun tex2html-exercises--listing-entry (entry)
   "Add progress and problem destinations to the index listing ENTRY."
   (if-let* (((equal (alist-get 'type entry) "tex"))
+            ;; The generated table uses listing fields to annotate its links.
+            ((or (not (tex2html-exercises--chapter-links-p))
+                 (file-readable-p "index.org")))
             (sheet (tex2html-exercises--sheet (concat (alist-get 'file entry) ".html"))))
       (append entry `((sheetProgress . ,(car sheet)) (sheetProblems . ,(cdr sheet))))
     entry))
 
+(defun tex2html-exercises--chapter-links-p ()
+  "Return non-nil if the index should annotate chapter links only."
+  (equal (gethash "indexLinks" (gethash "exercises" tex2html-active-modules))
+         "chapters"))
+
+(defun tex2html-exercises--chapter-pages ()
+  "Return the local HTML filenames eligible for chapter link counts."
+  (if-let* ((pages (getenv "TEX_SITE_EXERCISE_CHAPTER_PAGES")))
+      (json-parse-string pages :array-type 'list)
+    (mapcar (lambda (source)
+              (concat (file-name-sans-extension source) ".html"))
+            (tex2html-buildable-tex-files))))
+
+(defun tex2html-exercises--index-link-attributes (page sheets)
+  "Insert PAGE's progress attributes before the last character of the link tag.
+Cache the progress data read from note pages in SHEETS."
+  (let ((sheet (gethash page sheets 'unread)))
+    (when (eq sheet 'unread)
+      (setq sheet (unless (string-match-p "[:\\\\]" page)
+                    (tex2html-exercises--sheet page)))
+      (puthash page sheet sheets))
+    (when sheet
+      (backward-char)
+      (insert " data-sheet-progress=\"" (xml-escape-string (json-encode (car sheet)))
+              "\" data-sheet-problems=\"" (xml-escape-string (json-encode (cdr sheet))) "\"")
+      (forward-char))))
+
 (defun tex2html-exercises-index-annotate ()
-  "Add progress data to every index link to an opted-in built sheet."
-  (let ((sheets (make-hash-table :test 'equal))
-        (json-encoding-pretty-print nil))
+  "Add progress data to eligible index links to opted-in built sheets."
+  (let* ((chapters-only (tex2html-exercises--chapter-links-p))
+         (chapter-pages (when chapters-only (tex2html-exercises--chapter-pages)))
+         (sheets (make-hash-table :test 'equal))
+         (json-encoding-pretty-print nil)
+         ;; A separate first-link flag for each open list item handles nested lists.
+         items
+         (tags (if chapters-only
+                   "<!--\\(?:.\\|\n\\)*?-->\\|</?li\\b[^>]*>\\|<a\\b[^>]*>"
+                 "<a\\b[^>]*>")))
     (goto-char (point-min))
-    (while (re-search-forward "<a\\b[^>]*>" nil t)
-      (let* ((tag (match-string 0))
-             (href (tex2html-html-attribute "href" tag)))
-        (when (and href (not (tex2html-html-attribute "data-sheet-progress" tag)))
-          (let* ((path (car (split-string (xml-substitute-special href) "[?#]")))
-                 (page (string-remove-prefix "./"
-                                             (decode-coding-string (url-unhex-string path) 'utf-8)))
-                 (sheet (gethash page sheets 'unread)))
-            (when (eq sheet 'unread)
-              (setq sheet (unless (string-match-p "[:\\\\]" page)
-                            (tex2html-exercises--sheet page)))
-              (puthash page sheet sheets))
-            (when sheet
-              (backward-char)
-              (insert " data-sheet-progress=\"" (xml-escape-string (json-encode (car sheet)))
-                      "\" data-sheet-problems=\"" (xml-escape-string (json-encode (cdr sheet))) "\"")
-              (forward-char))))))))
+    (while (re-search-forward tags nil t)
+      (let ((tag (match-string 0)))
+        (cond
+         ((string-prefix-p "<li" tag t) (push nil items))
+         ((string-prefix-p "</li" tag t) (pop items))
+         ((string-prefix-p "<a" tag t)
+          (when-let* ((href (tex2html-html-attribute "href" tag))
+                      (href (xml-substitute-special href)))
+            (let* ((first-link (and items (not (car items))))
+                   (path (car (split-string href "[?#]")))
+                   (page (string-remove-prefix "./"
+                                               (decode-coding-string (url-unhex-string path) 'utf-8))))
+              (when items (setcar items t))
+              (when (and (not (tex2html-html-attribute "data-sheet-progress" tag))
+                         (or (not chapters-only)
+                             (and first-link (equal path href) (member page chapter-pages))
+                             (member "tex-site-exercises-index-link"
+                                     (split-string (or (tex2html-html-attribute "class" tag) "")))))
+                (tex2html-exercises--index-link-attributes page sheets))))))))))
 
 (when (and tex2html-active-modules (not tex2html-source-file))
   (add-hook 'tex2html-index-listing-entry-functions #'tex2html-exercises--listing-entry)

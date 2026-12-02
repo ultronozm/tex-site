@@ -7,6 +7,8 @@
   const headings = "h1,h2,h3,h4,h5,h6";
   const entries = ".thebibliography > .bib-entry, .thebibliography > p, .csl-entry, [role='doc-biblioentry']";
   const footnotes = ".footnotes > ol > li, [role='doc-endnote'], [role='doc-footnote']";
+  // Keep the cached value readable as HTML by older clients sharing this key.
+  const cacheVersion = "<!-- tex-site reference page v2 -->\n";
   const pages = new Map();
   const previews = new Map();
   let active;
@@ -14,19 +16,23 @@
   let cachePrefix;
   let rendering = Promise.resolve();
 
-  function sameOrigin(value, base) {
+  function resolveURL(value, base) {
     try {
-      const url = new URL(value, base);
-      return url.origin === location.origin && url.protocol === location.protocol ? url : null;
+      return new URL(value, base);
     } catch {
       return null;
     }
   }
 
+  function sameOrigin(url) {
+    return url?.origin === location.origin && url.protocol === location.protocol;
+  }
+
   function destination(link) {
-    if (!link?.hash || link.closest(".tex-site-reference-preview") || link.hasAttribute("download")) return null;
-    const page = sameOrigin(link.href, location.href);
-    if (!page) return null;
+    if (!link || link.closest(".tex-site-reference-preview") || link.hasAttribute("download") ||
+        (!link.hash && !link.closest(".used-in"))) return null;
+    const page = resolveURL(link.href, location.href);
+    if (!sameOrigin(page)) return null;
     const local = page.pathname === location.pathname && page.search === location.search;
     if (!local && (!/^https?:$/.test(page.protocol) || !/\.html$/i.test(page.pathname))) return null;
     let id;
@@ -49,10 +55,10 @@
         } catch {
           // The in-memory cache also works when storage is unavailable.
         }
-        if (html == null) {
+        if (!html?.startsWith(cacheVersion)) {
           const response = await fetch(url, {mode: "same-origin", redirect: "error"});
           if (!response.ok) return null;
-          html = await response.text();
+          html = cacheVersion + await response.text();
           try {
             sessionStorage.setItem(key, html);
           } catch {
@@ -85,7 +91,9 @@
 
   function prepareCopy(root, page) {
     root.querySelectorAll(
-      ".tex-site-exercise-controls, script, style, link, base, meta, iframe, object, embed, " +
+      ".tex-site-exercise-controls, .stable-tag, .item-tools, .used-in, " +
+      ".progress-toggle, .problem-solution, .problem-hint, " +
+      "script, style, link, base, meta, iframe, object, embed, " +
       "form, input, button, textarea, select, audio, video, source, track, template, " +
       "svg animate, svg set, svg foreignObject"
     ).forEach(node => node.remove());
@@ -100,15 +108,20 @@
         if (!/^(src|href|xlink:href)$/i.test(attribute)) continue;
         const value = node.getAttribute(attribute);
         if (node.matches("svg use") && value.startsWith("#")) continue;
-        const url = node.matches("a[href], img[src]") && sameOrigin(value, page);
-        if (url) node.setAttribute(attribute, url.href);
+        const url = resolveURL(value, page);
+        const navigation = attribute === "href" && node.matches("a") &&
+          (sameOrigin(url) || /^https?:$/.test(url?.protocol));
+        const image = attribute === "src" && node.matches("img") && sameOrigin(url);
+        if (navigation || image) node.setAttribute(attribute, url.href);
         else node.removeAttribute(attribute);
       }
     }
   }
 
   function copyTarget(source, ref) {
-    let target = source.getElementById(ref.id);
+    const chapter = source.querySelector('meta[name="tex-site:chapter"]')?.content;
+    const chapterLink = chapter && (!ref.id || ref.id === "chap");
+    let target = chapterLink ? source.getElementById("title-block-header") : source.getElementById(ref.id);
     const entry = target?.closest(entries + ", " + footnotes);
     if (entry) target = entry;
     // A display with several labels has empty anchors immediately before it.
@@ -118,23 +131,25 @@
     const section = target.matches(headings);
     const block = target.matches(blocks);
     const equation = target.matches(".math.display");
-    if (!section && !block && !equation && !entry) return null;
+    if (!chapterLink && !section && !block && !equation && !entry) return null;
 
     // Keep a fetched copy in the template's inert document until it is filtered.
     const owner = ref.local ? document : source.ownerDocument;
     const content = owner.createElement("div");
     content.className = "tex-site-reference-preview-content";
     if (equation) content.classList.add("tex-site-reference-preview-equation");
-    const copy = target.cloneNode(true);
-    if (block) copy.classList.add("tex-site-reference-preview-block");
-    if (section) copy.classList.add("tex-site-reference-preview-heading");
-    if (entry) {
-      copy.classList.add("tex-site-reference-preview-entry");
-      copy.querySelectorAll(".footnote-back, [role='doc-backlink']").forEach(node => node.remove());
+    if (!chapterLink) {
+      const copy = target.cloneNode(true);
+      if (block) copy.classList.add("tex-site-reference-preview-block");
+      if (section) copy.classList.add("tex-site-reference-preview-heading");
+      if (entry) {
+        copy.classList.add("tex-site-reference-preview-entry");
+        copy.querySelectorAll(".footnote-back, [role='doc-backlink']").forEach(node => node.remove());
+      }
+      content.append(copy);
     }
-    content.append(copy);
-    if (section) {
-      for (let node = target.nextElementSibling; node && !node.matches(headings + ", section");
+    if (section || chapterLink) {
+      for (let node = target.nextElementSibling; node && !node.matches(headings + (section ? ", section" : ""));
            node = node.nextElementSibling) {
         if (node.matches("p")) {
           content.append(node.cloneNode(true));
@@ -143,17 +158,26 @@
       }
     }
     prepareCopy(content, ref.page);
-    const title = !ref.local && source.querySelector("title")?.textContent.trim();
+    const title = (!ref.local || chapterLink) && source.querySelector("title")?.textContent.trim();
     if (title) {
       const context = owner.createElement("div");
       context.className = "tex-site-reference-preview-context";
-      context.textContent = title;
+      context.textContent = chapter && chapter !== title ? `Chapter ${chapter}, ${title}` : title;
       content.prepend(context);
     }
     return content;
   }
 
-  async function typeset(content) {
+  function sheetMacros(source) {
+    // Read the converter's JSON without executing scripts from the fetched page.
+    for (const script of source.querySelectorAll("script:not([src])")) {
+      const match = /^window\.MathJax = \{tex: \{macros: (\{.*\})\}\};$/s.exec(script.textContent.trim());
+      if (match) return JSON.parse(match[1]);
+    }
+    return {};
+  }
+
+  async function typeset(content, source) {
     if (![...content.querySelectorAll(".math")].some(node => !node.querySelector("mjx-container"))) return;
     const mj = window.MathJax;
     await mj?.startup?.promise;
@@ -165,9 +189,10 @@
     staging.append(content);
     document.body.append(staging);
     try {
-      // Share the page's macros and output fonts but keep preview labels isolated.
+      // Share output fonts and keep preview labels in a separate TeX input.
       const tex = mj.config?.tex ?? mj.tex ?? {};
-      const input = new main.inputJax[0].constructor({...tex, macros: tex.macros ?? {}});
+      const macros = source === document ? tex.macros ?? {} : sheetMacros(source);
+      const input = new main.inputJax[0].constructor({...tex, macros});
       const preview = math.document(document, {
         InputJax: input,
         OutputJax: main.outputJax,
@@ -191,7 +216,7 @@
       }
       const content = source && copyTarget(source, ref);
       if (content) {
-        const next = rendering.then(() => typeset(content));
+        const next = rendering.then(() => typeset(content, source));
         rendering = next.catch(() => {});
         await rendering;
       }

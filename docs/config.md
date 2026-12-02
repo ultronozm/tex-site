@@ -158,12 +158,18 @@ See [Modules](modules.md) for examples and browser behavior.
 | `modules.comments.repoId` | String | Required by widget | `"REPO_ID"` is its giscus repository ID. |
 | `modules.comments.category` | String | Required by widget | `"General"` is the Discussions category. |
 | `modules.comments.categoryId` | String | Required by widget | `"CATEGORY_ID"` is its giscus category ID. |
+| `modules.comments.transport` | String | `"script"` | `"iframe"` opens the giscus frame directly. |
 | `modules.comments.mapping` | String | `"pathname"` | `"url"` matches by URL.  Other accepted values are `"title"` and `"og:title"`. |
 | `modules.comments.theme` | String | `"preferred_color_scheme"` | `"light"` selects a giscus theme. |
 | `modules.comments.lang` | String | `"en"` | `"fr"` sets the widget language. |
+| `modules.comments.strict` | String | `"0"` | `"1"` enables giscus strict matching. |
+| `modules.comments.reactionsEnabled` | String | `"1"` | `"0"` disables reactions on the main discussion post. |
+| `modules.comments.emitMetadata` | String | `"0"` | `"1"` enables giscus discussion metadata messages. |
+| `modules.comments.inputPosition` | String | `"bottom"` | `"top"` moves the comment input above the thread. |
 | `modules.exercises` | Object | Omitted | `{"documents": ["parity.tex"]}` enables exercise controls on matching notes. |
 | `modules.exercises.documents` | Array of strings | Required | `["parity.tex"]` matches the TeX basename with case-sensitive globs.  A nonempty array is required.  `["*"]` matches every TeX note. |
 | `modules.exercises.environments` | Array of strings | `["problem", "exercise"]` | `["exercise"]` limits controls to labeled elements of this environment. |
+| `modules.exercises.indexLinks` | String | `"all"` | `"chapters"` limits index counts to chapter entries and explicitly marked links. |
 
 The comments widget checks required values in the browser and stays hidden
 if they are missing or invalid.  Set `site.commentsScript` to `""` when

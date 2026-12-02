@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Add a workbook setup guide and a two-sheet example workbook checked in CI.
+- Preview chapters and backlinks with destination-sheet math macros, add a
+  lazy giscus iframe transport, and let exercise counts follow chapter entries
+  on the index.
 
 ## 1.2.0 (2026-12-02)
 

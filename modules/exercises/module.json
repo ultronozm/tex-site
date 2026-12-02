@@ -11,6 +11,7 @@
     "hints": "document-switch",
     "readingCards": "document-switch",
     "indexPanel": "boolean",
+    "indexLinks": "string",
     "sync": {"endpoint": "string"},
     "feedback": {
       "providers": "strings",

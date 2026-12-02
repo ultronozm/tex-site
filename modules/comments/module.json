@@ -7,8 +7,13 @@
     "repoId": "string",
     "category": "string",
     "categoryId": "string",
+    "transport": "string",
     "mapping": "string",
     "theme": "string",
-    "lang": "string"
+    "lang": "string",
+    "strict": "string",
+    "reactionsEnabled": "string",
+    "emitMetadata": "string",
+    "inputPosition": "string"
   }
 }
