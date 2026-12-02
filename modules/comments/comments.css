@@ -1,0 +1,25 @@
+.tex-site-discussion {
+    margin-block-start: 2em;
+}
+
+.tex-site-discussion summary {
+    cursor: pointer;
+}
+
+.tex-site-discussion summary span {
+    font-size: 0.9em;
+}
+
+.tex-site-discussion .giscus {
+    margin-block-start: 0.75em;
+}
+
+.tex-site-discussion p:empty {
+    margin: 0;
+}
+
+@media print {
+    .tex-site-discussion {
+        display: none;
+    }
+}

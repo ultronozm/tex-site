@@ -1,0 +1,74 @@
+.tex-site-exercise-controls {
+    margin-block-start: 0.75em;
+}
+
+.tex-site-exercise-controls details {
+    margin-block-start: 0.5em;
+}
+
+.tex-site-exercise-controls button,
+.tex-site-exercise-controls textarea,
+.tex-site-exercise-panel button {
+    font: inherit;
+    color: inherit;
+}
+
+.tex-site-exercise-controls button,
+.tex-site-exercise-panel button,
+.tex-site-exercise-controls summary,
+.tex-site-exercise-panel summary {
+    cursor: pointer;
+}
+
+.tex-site-exercise-controls button {
+    border: 1px solid currentColor;
+    border-radius: 0.25em;
+    background: transparent;
+}
+
+.tex-site-exercise-controls button[aria-pressed="true"]::before {
+    content: "✓ ";
+}
+
+.tex-site-exercise-controls textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    margin-block: 0.35em;
+    background: transparent;
+}
+
+.tex-site-exercise-controls [role="status"]:not(:empty) {
+    margin-inline-start: 0.5em;
+}
+
+.tex-site-exercise-preview {
+    overflow-wrap: anywhere;
+}
+
+.tex-site-exercise-preview pre {
+    overflow-x: auto;
+}
+
+.tex-site-exercise-panel {
+    margin-block: 1em;
+}
+
+.tex-site-exercise-panel p {
+    margin-block: 0.4em;
+}
+
+.tex-site-exercise-panel p:empty {
+    margin: 0;
+}
+
+.tex-site-exercise-panel button {
+    margin: 0.35em 0.5em 0 0;
+}
+
+@media print {
+    .tex-site-exercise-controls,
+    .tex-site-exercise-panel {
+        display: none;
+    }
+}

@@ -1,6 +1,6 @@
 {
   "name": "exercises",
-  "description": "Track completion and notes on labeled exercises.",
+  "description": "Track completed exercises and save private notes with a Markdown preview.",
   "assets": ["exercises.css", "exercises.js"],
   "elisp": "exercises.el",
   "requiresDocuments": true
