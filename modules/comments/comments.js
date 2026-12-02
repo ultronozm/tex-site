@@ -1,3 +1,4 @@
+/*! tex-site | MIT License | https://github.com/ultronozm/tex-site */
 (() => {
   "use strict";
 

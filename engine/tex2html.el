@@ -1,22 +1,12 @@
 ;;; tex2html.el --- routines for generating html from latex  -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2023  Paul D. Nelson
+;; Copyright (C) 2023-2026  Paul D. Nelson
 
 ;; Author: Paul D. Nelson <nelson.paul.david@gmail.com>
 ;; Keywords: tex
 
-;; This program is free software; you can redistribute it and/or modify
-;; it under the terms of the GNU General Public License as published by
-;; the Free Software Foundation, either version 3 of the License, or
-;; (at your option) any later version.
-
-;; This program is distributed in the hope that it will be useful,
-;; but WITHOUT ANY WARRANTY; without even the implied warranty of
-;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-;; GNU General Public License for more details.
-
-;; You should have received a copy of the GNU General Public License
-;; along with this program.  If not, see <https://www.gnu.org/licenses/>.
+;; SPDX-License-Identifier: MIT
+;; See the file LICENSE in the tex-site repository.
 
 ;;; Commentary:
 
@@ -215,6 +205,7 @@ are included and later treated as empty label tables."
 
 (defconst tex2html-proof-style
   "<style>
+/*! tex-site | MIT License | https://github.com/ultronozm/tex-site */
 .proof .toggle-proof { cursor: pointer; }
 .proof.folded > :not(:first-child),
 .proof.folded > p:first-child > .proof-rest { display: none; }
@@ -727,6 +718,7 @@ Leave empty to disable comments."
 
 (defcustom tex2html-scripts
   "<script>
+/*! tex-site | MIT License | https://github.com/ultronozm/tex-site */
 document.querySelectorAll(\".proof > p:first-child > .toggle-proof\").forEach(function(caption) {
   function flip(e) {
     if (e.target.closest(\"a\")) return;  // a link in the caption is only a link
