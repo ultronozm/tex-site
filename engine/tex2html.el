@@ -1016,7 +1016,8 @@ If SOURCE is nil, select modules that opt into the index."
                (manifest (tex2html--read-json-object file)))
           (when (and manifest (hash-table-p options)
                      (if source
-                         (tex2html--module-active-p manifest options source)
+                         (and (not (eq (gethash "indexOnly" manifest) t))
+                              (tex2html--module-active-p manifest options source))
                        (eq (gethash "index" manifest) t)))
             (puthash name options tex2html-active-modules)
             (push (cons name manifest) manifests)))))

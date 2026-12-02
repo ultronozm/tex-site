@@ -1,0 +1,17 @@
+{
+  "name": "search",
+  "description": "Search notes on the index and optionally show where labeled statements are used.",
+  "assets": ["search.css", "search.js"],
+  "files": ["backlinks.css"],
+  "index": true,
+  "indexOnly": true,
+  "options": {
+    "output": "string",
+    "label": "string",
+    "chapterMeta": "string",
+    "searchKinds": "strings",
+    "backlinks": "boolean",
+    "backlinkKinds": "strings",
+    "backlinkSourceKinds": "strings"
+  }
+}

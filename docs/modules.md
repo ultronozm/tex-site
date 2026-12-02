@@ -135,6 +135,55 @@ in memory and, when available, in `sessionStorage` under
 `${site.id}:reference-page:${url}`.  Session storage is scoped to the origin and
 tab session.  The module sends no data to an external preview service.
 
+## Search and backlinks
+
+Enable search to add a search box below the index title or the exercises
+module's **Continue** link.  It searches TeX note titles, linked section
+headings, and the text of selected labeled statements.  The browser fetches
+the public index from the same origin when the reader enters a query.
+Queries, ranking, and snippets stay in the browser.  Math in results uses
+the source note's macros when MathJax is available on the index.
+
+```json
+{
+  "modules": {
+    "search": {
+      "searchKinds": ["definition", "theorem", "exercise"],
+      "backlinks": true,
+      "backlinkKinds": ["theorem", "lemma"]
+    }
+  }
+}
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `documents` | `["*"]` | Case-sensitive globs for the TeX basenames participating in search and backlinks. |
+| `searchKinds` | `["definition", "theorem", "proposition", "lemma", "corollary", "exercise", "problem"]` | Environments whose labeled statements are searchable.  Use `[]` for titles and sections only. |
+| `backlinks` | `false` | Show **Used in** at labeled statements with incoming references. |
+| `backlinkKinds` | Same default list as `searchKinds` | Environments eligible to receive backlinks.  Use `[]` to omit all backlinks. |
+| `backlinkSourceKinds` | All labeled statement kinds | Environments eligible to be named as the source of a backlink. |
+| `output` | `"search.json"` | Top-level JSON filename, using ASCII letters, digits, dots, underscores or hyphens, and starting with a letter or digit.  Reserve it for the build.  Preview and deployment include it automatically. |
+| `label` | `"Search the site"` | Accessible name and placeholder text for the search field. |
+| `chapterMeta` | Unset | Name of a site-supplied HTML `meta` tag whose `content` is the note's chapter identifier.  When set, only notes with a nonempty value participate.  Otherwise the module uses each note's title. |
+
+Backlinks use links to statement anchors in the converted notes, including
+references produced by standard LaTeX `\ref` and `xr-hyper`.  Repeated
+citations from the same statement share one backlink.  Cross-note
+references from prose or other environments link to their source note.
+The build recomputes search and backlinks from the available HTML of the
+selected collection after conversion and before `build.after`, including
+pages carried forward from the previous snapshot.
+
+If you build in place, add the generated JSON filename to your site's
+`.gitignore`.
+
+With a Content Security Policy, allow same-origin scripts and styles on the
+index, same-origin styles on pages showing backlinks, and same-origin fetches
+on the index.  The search module uses the existing MathJax loader if present.
+To theme the search box, set `--tex-site-search-border` and
+`--tex-site-search-muted` in your site's CSS.
+
 ## Comments
 
 A closed **Discussion** disclosure identifies GitHub Discussions and
@@ -291,6 +340,7 @@ Put a manifest and its assets in `modules/<name>/` in the engine repository.
 | `elisp` | Optional string | Emacs Lisp filename relative to the module directory |
 | `requiresDocuments` | Optional boolean | With `true`, require a `documents` list and activate only on matching pages |
 | `index` | Optional boolean | With `true`, inject the enabled module's assets and options into `index.html`. |
+| `indexOnly` | Optional boolean | With `true`, exclude the module's assets, options, and Elisp hooks from TeX page conversion.  Set `index` as well to activate the module on the index. |
 | `options` | Optional object | Module-specific keys accepted by the CLI, with types `"string"`, `"strings"` (an array of strings), `"boolean"`, or a nested options object.  Browser modules get `documents` automatically. |
 
 The CLI and converter discover modules from these manifests.  The build copies enabled assets to

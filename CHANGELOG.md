@@ -5,6 +5,8 @@
 - Add a workbook setup guide and a two-sheet example workbook checked in CI.
 - Let the chapters module assemble the collection into a PDF with a cover,
   contents, and bookmarks, and supply book metadata to the Org index.
+- Add opt-in site search with browser-side ranking and snippets, plus optional
+  “Used in” backlinks that update across incremental builds.
 
 ## 1.2.0 (2026-12-02)
 
