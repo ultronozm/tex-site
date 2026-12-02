@@ -17,8 +17,13 @@
 *.dvi
 _region_.*
 .DS_Store
-/listing.json
 /link-check-report.md
-/*.html
-/*.pdf
-/*.aux
+# Generated in-place site outputs, including builds in content subdirectories.
+*.html
+*.pdf
+*.aux
+listing.json
+tex-site/
+_site/
+.tex-site-preview*
+__pycache__/

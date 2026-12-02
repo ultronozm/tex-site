@@ -1,0 +1,697 @@
+#!/usr/bin/env python3
+"""Build, preview and deploy a TeX site using the adjacent versioned engine."""
+
+import argparse
+from contextlib import contextmanager
+import filecmp
+from fnmatch import fnmatchcase
+from functools import partial
+from hashlib import sha256
+from pathlib import Path
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from tex_site_config import ConfigError, SCHEMA, read_config, warn
+
+
+INSTALL = Path(__file__).resolve().parent.parent
+ENGINE = INSTALL / "engine"
+METADATA = Path("tex-site/build.json")
+CARRY_PATTERNS = ("*.pdf", "*.html", "*.aux", "listing.json", str(METADATA))
+DEPLOY_PATTERNS = (*CARRY_PATTERNS, "tex.css", "tex-site")
+ARTIFACT_SUFFIXES = {".aux", ".html", ".pdf"}
+PREVIEW = "_site"
+EXTERNAL_DOCUMENT = re.compile(r"^[ \t]*\\externaldocument\s*(?:\[[^\]]*\]\s*)?\{([^}]+)\}", re.M)
+
+
+class SiteError(Exception):
+    """The build could not produce a deployable snapshot."""
+
+
+def run(argv, *, env=None, capture=False, check=False):
+    return subprocess.run(
+        argv, env=env, stdin=subprocess.DEVNULL, check=check, text=True,
+        encoding="utf-8", errors="surrogateescape",
+        stdout=subprocess.PIPE if capture else None,
+        stderr=subprocess.PIPE if capture else None,
+    )
+
+
+def git(*args, capture=True, check=True):
+    return run(["git", *args], capture=capture, check=check)
+
+
+def git_paths(*args):
+    return set(filter(None, git(*args).stdout.split("\0")))
+
+
+def git_commit(ref):
+    if not ref:
+        return None
+    proc = git("rev-parse", "--verify", "--quiet", "--end-of-options", ref + "^{commit}", check=False)
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def restore_git(ref, pathspec):
+    return git("restore", "--overlay", f"--source={ref}", "--", pathspec, check=False)
+
+
+def carry_forward(ref, previous_dir):
+    """Restore each pattern separately, since one unmatched pathspec aborts Git restore."""
+    if previous_dir is not None and previous_dir.is_dir():
+        previous_files = {
+            file.relative_to(previous_dir) for file in previous_dir.rglob("*")
+            if file.is_file()
+        }
+        for file in sorted(previous_files):
+            if is_carried(file):
+                file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(previous_dir / file, file)
+        expected = sum(file.parent == Path(".") and file.suffix == ".pdf" for file in previous_files)
+        source = previous_dir.name
+    elif ref:
+        for pattern in CARRY_PATTERNS:
+            proc = restore_git(ref, pattern)
+            if proc.returncode and "did not match any file(s) known to git" not in proc.stderr:
+                warn(proc.stderr.strip())
+        names = git_paths("ls-tree", "-z", "--name-only", ref)
+        expected = sum(Path(name).suffix == ".pdf" for name in names)
+        source = ref
+    else:
+        return
+    have = sum(file.is_file() for file in Path(".").glob("*.pdf"))
+    print(f"Carried forward {have} top-level PDFs ({source} has {expected}).")
+    if have < expected:
+        raise SiteError(f"carry-forward incomplete: found {have} top-level PDFs, expected {expected}")
+
+
+def is_carried(file):
+    return file.suffix in ARTIFACT_SUFFIXES or file in (Path("listing.json"), METADATA)
+
+
+def restore_previous(document, ref, previous_dir):
+    """Restore publishable outputs on final failure without reviving old aux."""
+    path = Path(document)
+    suffixes = (".html",)
+    if path.suffix == ".tex":
+        suffixes += (".pdf",)
+    for suffix in suffixes:
+        artifact = path.with_suffix(suffix)
+        artifact.unlink(missing_ok=True)
+        if previous_dir is not None and (previous_dir / artifact).is_file():
+            shutil.copy2(previous_dir / artifact, artifact)
+        elif ref:
+            restore_git(ref, f":(literal){artifact}")
+
+
+def strip_tocindent():
+    # amsart writes these layout labels again on every compile; xr must not read them.
+    for file in Path(".").glob("*.aux"):
+        if file.is_file():
+            raw = file.read_bytes()
+            if b"\\newlabel{tocindent" in raw:
+                file.write_bytes(b"".join(
+                    line for line in raw.splitlines(keepends=True)
+                    if b"\\newlabel{tocindent" not in line
+                ))
+
+
+def digest(raw):
+    return sha256(raw).hexdigest()
+
+
+def build_identity(config, raw):
+    elisp = {}
+    for name in config.get("build", {}).get("elisp", []):
+        file = Path(name)
+        if file.is_absolute() or ".." in file.parts or not file.is_file():
+            raise SiteError(f"build.elisp file must exist in the content root: {name}")
+        elisp[name] = digest(file.read_bytes())
+    return {
+        "engineVersion": (INSTALL / "VERSION").read_text(encoding="utf-8").strip(),
+        "configSha256": digest(raw),
+        "modules": sorted(config.get("modules", {})),
+        "elispSha256": elisp,
+    }
+
+
+def read_metadata():
+    try:
+        value = json.loads(METADATA.read_bytes())
+        return value if isinstance(value, dict) else {}
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def write_metadata(metadata):
+    METADATA.parent.mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=METADATA.parent,
+                                     delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            json.dump(metadata, output, indent=2, sort_keys=True)
+            output.write("\n")
+            output.close()
+            temporary.replace(METADATA)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def buildable(config):
+    excluded = set(config.get("exclude", [])) | {"index.org"}
+    return {
+        name for name in git_paths("ls-files", "-z", "--", "*.tex", "*.org")
+        if "/" not in name and Path(name).is_file()
+        and name not in excluded and Path(name).stem not in excluded
+    }
+
+
+def explicit_documents(names):
+    selected = set()
+    for name in names:
+        path = Path(name)
+        if path.parent != Path(".") or path.name == "index.org":
+            raise SiteError(f"expected a top-level TeX or Org note: {name}")
+        if path.suffix in {".tex", ".org"}:
+            possible = [path]
+        else:
+            possible = [Path(f"{name}{suffix}") for suffix in (".tex", ".org")]
+        matches = {file.name for file in possible if file.is_file()}
+        if not matches:
+            raise SiteError(f"no TeX or Org note matches {name}")
+        selected.update(matches)
+    return selected
+
+
+def changed_since(since):
+    """Compare committed trees, as CI does. Hooks can request working-tree rebuilds."""
+    base = git_commit(since)
+    if not base:
+        warn(f"cannot resolve base commit {since!r}; rebuilding all notes")
+        return None
+    return git_paths("diff", "--relative", "--name-only", "--no-renames", "-z", base, "HEAD", "--", ".")
+
+
+def dependency_importers(documents, changed):
+    patterns = {
+        ("{" + Path(name).stem + "}").encode("utf-8", errors="surrogateescape")
+        for name in changed if Path(name).suffix in {".tex", ".bib"}
+    }
+    if not patterns:
+        return set()
+    importers = set()
+    for name in sorted(name for name in documents if name.endswith(".tex")):
+        source = Path(name).read_bytes()
+        if any(pattern in source for pattern in patterns):
+            importers.add(name)
+    return importers
+
+
+def plan(args, config, identity, previous, rebuild, preview_changes):
+    documents = buildable(config)
+    requested = explicit_documents([*args.force, *rebuild])
+    failed_before = previous.get("failedDocuments", [])
+    if isinstance(failed_before, list):
+        requested.update(name for name in failed_before if isinstance(name, str) and name in documents)
+    if args.all or any(previous.get(key) != value for key, value in identity.items()):
+        return documents | requested
+    changed = changed_since(args.since) if args.since else preview_changes
+    if args.since and changed is None:
+        return documents | requested
+    if changed is not None:
+        patterns = config.get("build", {}).get("rebuildAllOn", [])
+        if any(fnmatchcase(name, pattern) for name in changed for pattern in patterns):
+            return documents | requested
+        requested.update(documents & changed)
+        requested.update(dependency_importers(documents, changed))
+    if not args.since:
+        for name in documents:
+            file = Path(name)
+            artifact = file.with_suffix(".pdf" if file.suffix == ".tex" else ".html")
+            if not artifact.is_file():
+                requested.add(name)
+    return requested
+
+
+@contextmanager
+def build_environment(base):
+    """Give hooks private files that can be shared across build phases."""
+    with tempfile.TemporaryDirectory(prefix="tex-site-") as directory:
+        temporary = Path(directory)
+        summary = temporary / "summary.md"
+        rebuild = temporary / "rebuild.txt"
+        summary.touch()
+        rebuild.touch()
+        event = {"push": "push", "workflow_dispatch": "dispatch"}.get(
+            os.environ.get("GITHUB_EVENT_NAME"), "local"
+        )
+        env = dict(os.environ, TEX_SITE_ENGINE=str(ENGINE), TEX_SITE_BASE_SHA=base or "",
+                   TEX_SITE_EVENT=event, TEX_SITE_REBUILD=str(rebuild), TEX_SITE_SUMMARY=str(summary))
+        try:
+            yield env, temporary
+        finally:
+            contents = summary.read_text(encoding="utf-8").strip()
+            if contents and os.environ.get("GITHUB_STEP_SUMMARY"):
+                with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
+                    print(f"{contents}\n", file=output)
+            elif contents:
+                print(contents)
+
+
+def append_summary(env, text):
+    with open(env["TEX_SITE_SUMMARY"], "a", encoding="utf-8") as output:
+        print(f"{text}\n", file=output)
+
+
+def hook(command, env):
+    print(f"Hook: {command}")
+    return run(["bash", "-eo", "pipefail", "-c", command], env=env).returncode == 0
+
+
+def emacs_eval(function, env, argument=None):
+    # Stage A keeps these entry points and supplies the v1 converter behavior.
+    args = "" if argument is None else " " + json.dumps(str(argument), ensure_ascii=False)
+    expression = f"({function}{args})"
+    return run(["emacs", "--batch", "-l", ENGINE / "tex2html.el", "--eval", expression], env=env)
+
+
+def compile_and_convert(name, env):
+    strip_tocindent()
+    # Stage A implements compile.sh shellEscape and v1 convert.sh postprocessing.
+    return (run([ENGINE / "compile.sh", name], env=env).returncode == 0
+            and Path(name).with_suffix(".pdf").is_file()
+            and run([ENGINE / "convert.sh", name], env=env).returncode == 0
+            and Path(name).with_suffix(".html").is_file())
+
+
+def after_convert(name, settings, env):
+    command = settings.get("afterConvert")
+    return not command or hook(command.replace("{tex}", shlex.quote(name)), env)
+
+
+def xr_second_pass(order):
+    """Yield notes that imported a document that succeeded later in this run."""
+    later = set(order)
+    for name in order:
+        later.remove(name)
+        source = Path(name).read_text(encoding="utf-8", errors="surrogateescape")
+        if any(str(Path(dependency + ".tex")) in later
+               for dependency in EXTERNAL_DOCUMENT.findall(source)):
+            yield name
+
+
+def build_tex(documents, settings, env, restore, failures):
+    for name in documents:
+        Path(name).with_suffix(".aux").unlink(missing_ok=True)
+
+    def attempt(name, phase):
+        if not compile_and_convert(name, env):
+            return False
+        print(f"OK{phase}: {name}")
+        if not after_convert(name, settings, env):
+            failures[name] = "afterConvert hook failed"
+        return True
+
+    def final_failure(name, phase):
+        print(f"FAILED{phase}: {name} (restoring previous artifacts if available)")
+        restore(name)
+        failures[name] = f"compile or conversion failed{phase}"
+
+    order = []
+    retry = []
+    for name in documents:
+        if attempt(name, ""):
+            order.append(name)
+        else:
+            retry.append(name)
+            print(f"FAILED: {name} (will retry)")
+    for name in retry:
+        if attempt(name, " on retry"):
+            order.append(name)
+        else:
+            final_failure(name, " on retry")
+    for name in xr_second_pass(order):
+        if not attempt(name, " on xr pass"):
+            final_failure(name, " on xr pass")
+
+
+def build_org(documents, env, restore, failures):
+    for name in documents:
+        if (emacs_eval("tex2html-convert-org-file", env, name).returncode == 0
+                and Path(name).with_suffix(".html").is_file()):
+            print(f"OK: {name}")
+        else:
+            print(f"FAILED: {name} (restoring previous artifact if available)")
+            restore(name)
+            failures[name] = "Org conversion failed"
+
+
+def copy_assets(config, previous=None):
+    """Publish browser assets only; the engine chooses which pages load them."""
+    output = Path("tex-site")
+    enabled = set(config.get("modules", {})) & SCHEMA["modules"].keys()
+    for name in SCHEMA["modules"]:
+        destination = output / name
+        source = INSTALL / "modules" / name
+        if destination.is_dir():
+            shutil.rmtree(destination)
+        if name not in enabled:
+            continue
+        if not (source / "module.json").is_file():
+            warn(f"module {name!r} is enabled but its engine files are unavailable")
+            continue
+        shutil.copytree(source, destination, ignore=shutil.ignore_patterns(
+            "module.json", "*.el", "*.elc", ".*", "README*"
+        ))
+
+    css = Path("tex.css")
+    old_hash = (previous or {}).get("defaultCssSha256")
+    if (not css.exists() or
+            (old_hash and not git_paths("ls-files", "-z", "--", "tex.css")
+             and digest(css.read_bytes()) == old_hash)):
+        shutil.copy2(ENGINE / css, css)
+        return digest(css.read_bytes())
+    return None
+
+
+def make_index(env):
+    # Stage A makes the engine template the default; the legacy entry point opens
+    # a content-root index.org directly, so supply it only for that implementation.
+    template = Path("index.org")
+    legacy = '(find-file "index.org")' in (ENGINE / "tex2html.el").read_text(encoding="utf-8")
+    use_temporary = legacy and not template.exists()
+    if use_temporary:
+        shutil.copy2(ENGINE / template, template)
+    try:
+        return (emacs_eval("tex2html-make-index", env).returncode == 0
+                and Path("index.html").is_file() and Path("listing.json").is_file())
+    finally:
+        if use_temporary:
+            template.unlink()
+
+
+def check_links(env, temporary):
+    report = temporary / "link-check-report.md"
+    result = emacs_eval("tex2html-check-links", env, report)
+    if report.is_file():
+        append_summary(env, report.read_text(encoding="utf-8").strip())
+    if result.returncode or not report.is_file():
+        warn("the TeX link check failed to produce a report")
+        append_summary(env, "- Warning: TeX link check failed to produce a report.")
+
+    result = run([sys.executable, ENGINE / "check-site-links.py", "."], env=env, capture=True)
+    output = (result.stdout + result.stderr).strip()
+    if output:
+        print(output)
+        append_summary(env, "### Built-site links\n\n" + "\n".join(f"- {line}" for line in output.splitlines()))
+    if result.returncode:
+        warn("the built-site link check reported problems")
+    return result.returncode == 0
+
+
+def build(args, previous_dir=None, preview_changes=None):
+    with build_environment(args.since) as (env, temporary):
+        try:
+            return build_site(args, previous_dir, preview_changes, env, temporary)
+        except (SiteError, ConfigError, OSError, subprocess.CalledProcessError) as error:
+            append_summary(env, f"## Build stopped\n\n{error}")
+            raise
+
+
+def build_site(args, previous_dir, preview_changes, env, temporary):
+    ref = git_commit(args.previous)
+    if args.previous not in {"", "origin/deploy"} and not ref:
+        raise SiteError(f"previous snapshot not found: {args.previous}")
+    carry_forward(ref, previous_dir)
+    strip_tocindent()
+    config, raw = read_config()
+    settings = config.get("build", {})
+    for command in settings.get("before", []):
+        if not hook(command, env):
+            raise SiteError(f"before hook failed: {command}")
+
+    identity = build_identity(config, raw)
+    previous = read_metadata()
+    rebuild = (temporary / "rebuild.txt").read_text(encoding="utf-8").splitlines()
+    documents = plan(args, config, identity, previous, filter(None, map(str.strip, rebuild)), preview_changes)
+    tex = sorted(name for name in documents if name.endswith(".tex"))
+    org = sorted(name for name in documents if name.endswith(".org"))
+    print(f"TeX files to build: {', '.join(tex) or '(none)'}", flush=True)
+    print(f"Org files to build: {', '.join(org) or '(none)'}", flush=True)
+    failures = {}
+    restore = partial(restore_previous, ref=ref, previous_dir=previous_dir)
+    build_tex(tex, settings, env, restore, failures)
+    build_org(org, env, restore, failures)
+
+    problems = []
+    default_css = copy_assets(config, previous)
+    for phase in ("after", "index", "final"):
+        if phase == "index":
+            if not make_index(env):
+                problems.append("Index generation failed.")
+        else:
+            for command in settings.get(phase, []):
+                if not hook(command, env):
+                    problems.append(f"`{phase}` hook failed: `{command}`")
+    if not check_links(env, temporary) and args.strict:
+        problems.append("Built-site link check failed in strict mode.")
+
+    if default_css:
+        identity["defaultCssSha256"] = default_css
+    identity["failedDocuments"] = sorted(failures)
+    write_metadata(identity)
+    append_summary(env, f"## tex-site build\n\nPlanned {len(tex)} TeX and {len(org)} Org notes.")
+    problems.extend(f"`{name}`: {message}" for name, message in sorted(failures.items()))
+    if problems:
+        append_summary(env, "### Failures\n\n" + "\n".join(f"- {problem}" for problem in problems))
+    return int(bool(problems))
+
+
+def valid_site_path(path):
+    return path.parts[0] != PREVIEW and not path.parts[0].startswith(".tex-site-preview")
+
+
+def deploy_patterns(config):
+    extra = config.get("build", {}).get("deploy", [])
+    if any(Path(pattern).is_absolute() or ".." in Path(pattern).parts or pattern.startswith(":")
+           for pattern in extra):
+        raise SiteError("build.deploy patterns must be relative to the content root")
+    return (*DEPLOY_PATTERNS, *extra)
+
+
+def deploy(args):
+    config, _ = read_config()
+    patterns = deploy_patterns(config)
+    git("check-ref-format", "--branch", args.branch)
+    source = git("rev-parse", "HEAD").stdout.strip()
+    candidates = git_paths("ls-files", "-z", "--cached", "--others", "--", *patterns)
+    files = sorted(name for name in candidates if valid_site_path(Path(name)) and Path(name).is_file())
+    git("checkout", "-B", args.branch, source, capture=False)
+    git("add", "-u", "--", ".", capture=False)
+    if files:
+        # Passing literal paths over stdin handles both unusual names and large sites.
+        subprocess.run(["git", "--literal-pathspecs", "add", "-f",
+                        "--pathspec-from-file=-", "--pathspec-file-nul"],
+                       input=os.fsencode("\0".join(files) + "\0"), check=True)
+    diff = git("diff", "--cached", "--quiet", "--exit-code", check=False)
+    if diff.returncode == 1:
+        git("commit", "-m", f"Deploy snapshot from {source}", capture=False)
+    elif diff.returncode == 0:
+        print("Snapshot matches the source commit.")
+    else:
+        diff.check_returncode()
+    if args.push:
+        git("push", "--force", "origin", f"HEAD:refs/heads/{args.branch}", capture=False)
+    return 0
+
+
+@contextmanager
+def in_directory(directory):
+    previous = Path.cwd()
+    os.chdir(directory)
+    try:
+        yield
+    finally:
+        os.chdir(previous)
+
+
+def preview(args):
+    """Build in an isolated checkout and publish the preview only after success."""
+    import fcntl
+
+    root = Path.cwd()
+    repo = Path(git("rev-parse", "--show-toplevel").stdout.strip())
+    previous = root / PREVIEW
+    with open(root / ".tex-site-preview.lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        inputs = sorted(name for name in git_paths("ls-files", "-z", "--cached", "--others",
+                                                  "--exclude-standard")
+                        if valid_site_path(Path(name))
+                        and (Path(name).is_file() or Path(name).is_symlink()))
+        with tempfile.TemporaryDirectory(prefix=".tex-site-preview-", dir=root) as work:
+            checkout = Path(work) / "checkout"
+            git("clone", "--shared", "--no-checkout", "--quiet", "--", str(repo), str(checkout))
+            site = checkout / root.relative_to(repo)
+            site.mkdir(parents=True, exist_ok=True)
+            changes = copy_preview_inputs(inputs, site, previous)
+            with in_directory(site):
+                git("add", "-f", "--", ".")
+                build_args = argparse.Namespace(all=args.all, force=[], previous="", since=None,
+                                                strict=False)
+                result = build(build_args, previous, changes)
+                if result:
+                    return result
+                prune_preview(config=read_config()[0])
+            shutil.rmtree(checkout / ".git")
+            replace_preview(site, previous, Path(work) / "previous")
+    print(f"Preview built in {previous}")
+    if args.port is not None:
+        return run([sys.executable, "-m", "http.server", str(args.port), "--directory", previous]).returncode
+    return 0
+
+
+def copy_preview_inputs(inputs, site, previous):
+    changes = set()
+    for name in inputs:
+        source = Path(name)
+        output = site / name
+        output.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, output, follow_symlinks=False)
+        old = previous / source
+        if not source.is_file() or not old.is_file() or not filecmp.cmp(source, old, shallow=False):
+            changes.add(name)
+    # Removed inputs can affect importers and rebuildAllOn rules too.
+    for old in previous.rglob("*"):
+        relative = old.relative_to(previous)
+        if (old.is_file() and not is_carried(relative) and relative != Path("tex.css")
+                and relative.parts[0] != "tex-site" and not (site / relative).exists()):
+            changes.add(str(relative))
+    return changes
+
+
+def prune_preview(config):
+    extra = git_paths("ls-files", "-z", "--others", "--", *deploy_patterns(config))
+    for name in git_paths("ls-files", "-z", "--others") - extra:
+        Path(name).unlink()
+
+
+def replace_preview(site, previous, backup):
+    if previous.exists():
+        previous.rename(backup)
+    try:
+        site.rename(previous)
+    except OSError:
+        if backup.exists():
+            backup.rename(previous)
+        raise
+
+
+def convert(args):
+    file = Path(args.file)
+    if file.parent != Path(".") or file.suffix != ".tex" or not file.is_file():
+        raise SiteError("convert expects an existing top-level .tex file")
+    config, _ = read_config()
+    with build_environment(None) as (env, _):
+        if not compile_and_convert(file.name, env):
+            return 1
+        hook_ok = after_convert(file.name, config.get("build", {}), env)
+        copy_assets(config, read_metadata())
+        return int(not hook_ok)
+
+
+def init(_args):
+    files = {
+        "workflow.yml": Path(".github/workflows/site.yml"),
+        "config.json": Path("config.json"),
+        "AGENTS.md": Path("AGENTS.md"),
+        ".gitignore": Path(".gitignore"),
+    }
+    existing = [str(path) for path in files.values() if path.exists() or path.is_symlink()]
+    if existing:
+        raise SiteError(f"init would overwrite: {', '.join(existing)}")
+    for template, target in files.items():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as output:
+            output.write((INSTALL / "templates" / template).read_bytes())
+        print(f"Created {target}")
+    return 0
+
+
+def check(_args):
+    ok = True
+    try:
+        read_config()
+        print("Configuration OK.")
+    except ConfigError as error:
+        print(error, file=sys.stderr)
+        ok = False
+    tools = (
+        ("pandoc", ["--version"], r"^pandoc (\S+)", lambda version: version == "3.12", "3.12"),
+        ("emacs", ["--version"], r"^GNU Emacs (\d+)(?:\.\S+)?", lambda major: int(major) >= 29, "≥ 29"),
+        ("latexmk", ["-v"], r"(?m)^Latexmk, .*Version (\S+)", bool, "available"),
+    )
+    for tool, flags, pattern, supported, expected in tools:
+        if not shutil.which(tool):
+            warn(f"{tool} missing (expected {expected})")
+            ok = False
+            continue
+        result = run([tool, *flags], capture=True)
+        match = re.search(pattern, result.stdout)
+        version_ok = result.returncode == 0 and match is not None and supported(match[1])
+        version = match[0] if match else (result.stdout.splitlines() or ["unknown version"])[0]
+        print(f"{version} (expected {expected})")
+        ok = ok and version_ok
+    return int(not ok)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path("."), help="content directory (default: .)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for function in (build, deploy, preview, convert, init, check):
+        command = commands.add_parser(function.__name__, help={
+            "build": "build the site in place",
+            "deploy": "create a Git snapshot branch",
+            "preview": "build a local preview in _site",
+            "convert": "compile and convert one TeX note",
+            "init": "create child-site starter files",
+            "check": "validate configuration and tool versions",
+        }[function.__name__])
+        command.add_argument("--root", type=Path, default=argparse.SUPPRESS,
+                             help="content directory (default: .)")
+        command.set_defaults(function=function)
+        if function in (build, preview):
+            command.add_argument("--all", action="store_true", help="rebuild every note")
+        if function is build:
+            command.add_argument("--force", nargs="+", action="extend", default=[], metavar="FILE")
+            command.add_argument("--since", metavar="SHA")
+            command.add_argument("--previous", default="origin/deploy", metavar="REF",
+                                 help="previous snapshot (default: origin/deploy, empty to disable)")
+            command.add_argument("--strict", action="store_true", help="fail on broken built-site links")
+        elif function is deploy:
+            command.add_argument("--branch", default="deploy")
+            command.add_argument("--push", action="store_true")
+        elif function is preview:
+            command.add_argument("--port", type=int, help="serve the completed preview on this port")
+        elif function is convert:
+            command.add_argument("file", metavar="FILE.tex")
+    args = parser.parse_args()
+    try:
+        with in_directory(args.root):
+            return args.function(args)
+    except (SiteError, ConfigError, OSError, subprocess.CalledProcessError) as error:
+        detail = error.stderr.strip() if getattr(error, "stderr", None) else str(error)
+        print(f"tex-site: {detail}", file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

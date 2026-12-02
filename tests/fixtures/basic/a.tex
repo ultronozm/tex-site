@@ -1,0 +1,36 @@
+\documentclass[reqno]{amsart}
+\usepackage{hyperref}
+\usepackage{xr-hyper}
+\externaldocument[B-]{b}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+
+\begin{document}
+
+\title{Even integers}
+\maketitle
+
+\section{Products}\label{sec:products}
+
+\begin{lemma}
+  The product of two even integers is even.
+\end{lemma}
+
+\begin{theorem}\label{thm:successors}
+  The product of two consecutive integers is even.
+\end{theorem}
+
+\begin{proof}[Proof of Theorem~\ref{thm:successors}]
+  One of the two integers is even.
+\end{proof}
+
+For the corresponding statement about the sum, see
+Theorem~\ref{B-thm:sum}.  The two rows below use different kinds of tags.
+\begin{align}
+  2+2 &= 4 \tag{S}\label{eq:manual}\\
+  2\cdot 2 &= 4 \label{eq:automatic}
+\end{align}
+The sum is \eqref{eq:manual} and the product is \eqref{eq:automatic}.
+
+\end{document}

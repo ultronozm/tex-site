@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Install the pinned pandoc release on the Ubuntu CI runner.
+set -euo pipefail
+
+package=$(mktemp --suffix=.deb)
+trap 'rm -f -- "$package"' EXIT
+curl -fsSL -o "$package" https://github.com/jgm/pandoc/releases/download/3.12/pandoc-3.12-1-amd64.deb
+
+# The digest GitHub records for the release asset.
+sha256=91903ff19f1b1d4db4129797c7e18f71212990d7394fcff1787719aebf04e372
+printf '%s  %s\n' "$sha256" "$package" | sha256sum --check
+
+# dpkg runs as root, but use standard permissions for its package readers.
+chmod 644 "$package"
+sudo dpkg -i "$package"
+version=$(pandoc --version | sed -n '1p')
+echo "$version"
+[[ "$version" == 'pandoc 3.12' ]]
