@@ -1,0 +1,5 @@
+{
+  "name": "comments",
+  "description": "Load GitHub Discussions through giscus when the reader opens a discussion.",
+  "assets": ["comments.css", "comments.js"]
+}

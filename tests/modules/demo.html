@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="tex-site:source" content="demo.tex">
+  <title>Exercise module demo</title>
+  <link rel="stylesheet" href="../../engine/tex.css">
+  <link rel="stylesheet" href="../../modules/exercises/exercises.css">
+  <link rel="stylesheet" href="../../modules/reference-previews/reference-preview.css">
+  <link rel="stylesheet" href="../../modules/comments/comments.css">
+  <script>
+    window.MathJax = {tex: {macros: {Z: "\\mathbb{Z}"}}};
+    if (new URLSearchParams(location.search).has("mathjax")) {
+      const script = document.createElement("script");
+      script.src = "mathjax/tex-chtml-full.js";
+      document.head.append(script);
+    }
+  </script>
+  <script type="application/json" id="tex-site-config">
+  {
+    "site": {"id": "tex-site-demo"},
+    "modules": {
+      "exercises": {"documents": ["demo.tex"], "environments": ["exercise", "problem"]},
+      "reference-previews": {},
+      "comments": {
+        "repo": "example/demo",
+        "repoId": "DEMO_REPOSITORY_ID",
+        "category": "General",
+        "categoryId": "DEMO_CATEGORY_ID"
+      }
+    }
+  }
+  </script>
+  <script defer src="../../modules/exercises/exercises.js"></script>
+  <script defer src="../../modules/reference-previews/reference-preview.js"></script>
+  <script defer src="../../modules/comments/comments.js"></script>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Exercise module demo</h1>
+</header>
+
+<h2 id="parity">Parity</h2>
+<p>See <a href="#thm:even">Theorem 1</a>, <a href="#eq:sum">equation (1)</a>,
+and <a href="#ex:odd">Exercise 1</a>. The
+<a href="demo.html?reference#thm:even">same-origin HTML link</a> exercises the
+fetch path by opening a second URL for this page.</p>
+
+<div id="thm:even" class="theorem" data-tex-kind="theorem" data-tex-number="1">
+<p><strong>Theorem 1</strong>. The sum of two even integers is even.</p>
+<p><span id="eq:sum" class="math display">\[2a + 2b = 2(a+b),\qquad a,b\in\Z. \tag{1}\]</span></p>
+</div>
+
+<div id="ex:odd" class="exercise" data-tex-kind="exercise" data-tex-number="1"
+     data-progress-ids='["demo.tex#ex:odd","previous-demo-id"]'>
+<p><strong>Exercise 1</strong>. Prove that the sum of two odd integers is even.
+Compare <a href="#thm:even">Theorem 1</a>.</p>
+</div>
+
+<div id="ex:product" class="problem" data-tex-kind="problem" data-tex-number="2"
+     data-progress-ids='["demo.tex#ex:product"]'>
+<p><strong>Problem 2</strong>. Let <span class="math inline">\(n \in \Z\)</span>.
+Show that <span class="math inline">\(n(n+1)\)</span> is even.</p>
+</div>
+</body>
+</html>
