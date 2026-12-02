@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -190,6 +191,51 @@ class StableTags(unittest.TestCase):
         self.assertFalse((self.root / "_site/tag/2225.html").exists())
         self.assertEqual(ExercisePage(self.root / "_site/other.html").progress["prob:squares"],
                          ["other.tex#prob:squares"])
+
+    def test_list_modules_publish_page_config_and_assets(self):
+        title = "Notes </script> and café"
+        self.config["site"] = {"githubRepository": "example/notes/", "title": title, "id": ""}
+        modules = self.config["modules"]
+        del modules["exercises"]
+        modules["reference-previews"] = {"documents": [FIRST]}
+        modules["comments"] = {"transport": "iframe"}
+        tags = modules["stable-tags"]
+        tags.update(listModules=["reference-previews", "comments"], listAssets=["custom.js"],
+                    stylesheet="custom.css")
+        self.write("custom.js", "")
+        self.write("custom.css", "")
+        self.write("config.json", json.dumps(self.config))
+        self.call(CLI, "build", "--all", "--strict", "--previous", "")
+
+        def page_config(page):
+            scripts = re.findall(r'<script type="application/json" id="tex-site-config">(.*?)</script>', page)
+            self.assertEqual(len(scripts), 1)
+            return json.loads(scripts[0])
+
+        page = (self.root / "tags.html").read_text(encoding="utf-8")
+        sheet = (self.root / Path(FIRST).with_suffix(".html")).read_text(encoding="utf-8")
+        list_config, sheet_config = page_config(page), page_config(sheet)
+        self.assertEqual(list_config, {
+            "site": sheet_config["site"],
+            "modules": {name: sheet_config["modules"][name] for name in tags["listModules"]},
+        })
+        self.assertEqual(list_config["site"], {"id": "notes", "title": title})
+        assets = ["tex-site/reference-previews/reference-preview.css",
+                  "tex-site/reference-previews/reference-preview.js",
+                  "tex-site/comments/comments.css", "tex-site/comments/comments.js",
+                  "custom.js", "custom.css"]
+        urls = re.findall(r'(?:href|src)="([^"]+)"', page.split("</head>")[0])
+        self.assertEqual(urls[-len(assets):], assets)
+        self.assertTrue(all((self.root / asset).is_file() for asset in assets))
+        self.assertNotIn("tex-site-config", (self.root / "tag/2222.html").read_text())
+
+        tags["listModules"] = []
+        self.write("config.json", json.dumps(self.config))
+        self.call(CLI, "tags", "render")
+        page = (self.root / "tags.html").read_text(encoding="utf-8")
+        self.assertNotIn("tex-site-config", page)
+        self.assertNotIn("tex-site/reference-previews/", page)
+        self.assertIn('<script src="custom.js" defer></script>', page)
 
     def test_render_protects_sources(self):
         self.write("tags.html", "original")

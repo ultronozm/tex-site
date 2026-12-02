@@ -16,6 +16,7 @@ from urllib.parse import quote
 
 from tex_site_chapters import DENOTE_ID
 from tex_site_collection import read_collection, site_path
+from tex_site_config import MODULES
 
 
 class TagError(ValueError):
@@ -347,6 +348,7 @@ class Registry:
     """The source registry and the buildable TeX sheets it identifies."""
 
     def __init__(self, config, documents, *, create=False):
+        self.config = config
         self.options = config["modules"]["stable-tags"]
         self.path = site_path(Path.cwd(), Path(self.options.get("registry", "tags.tsv")))
         if self.path.suffix != ".tsv":
@@ -487,6 +489,26 @@ def asset_link(name, prefix=""):
     return f'<script src="{url}" defer></script>\n'
 
 
+def list_module_assets(config, names):
+    """Render the configuration and asset links for the selected list modules."""
+    if not names:
+        return ""
+    # Match tex2html--site-id and tex2html--inject-module-assets.
+    settings = config.get("site", {})
+    repo = settings.get("githubRepository", "").rstrip("/").rsplit("/", 1)[-1]
+    # Emacs lowercases U+0130 to i without a combining dot.
+    title = settings.get("title", "").replace("İ", "i").lower()
+    site_id = settings.get("id") or repo or re.sub(r"[^a-z0-9]+", "-", title).strip("-") or "tex-site"
+    site = {"id": site_id}
+    if "title" in settings:
+        site["title"] = settings["title"]
+    modules = {name: config["modules"][name] for name in names}
+    payload = json.dumps({"site": site, "modules": modules}).replace("<", r"\u003c")
+    return (f'<script type="application/json" id="tex-site-config">{payload}</script>\n'
+            + "".join(asset_link(f"tex-site/{name}/{asset}")
+                      for name in modules for asset in MODULES[name]["assets"]))
+
+
 class Destinations(HTMLParser):
     def __init__(self, path):
         super().__init__()
@@ -555,13 +577,12 @@ def render(registry):
             '{theme}'
             '</head>\n<body>\n')
 
-    def page_head(title, nested, extra=""):
+    def page_head(title, nested, extra="", assets=""):
         prefix = "../" if nested else ""
         theme = options.get("stylesheet")
         return head.format(title=title, extra=extra, css=prefix + "tex.css",
                            loading="async" if nested else "defer",
-                           assets="" if nested else "".join(asset_link(asset) for asset
-                                                            in options.get("listAssets", [])),
+                           assets=assets,
                            theme=asset_link(theme, prefix) if theme else "")
 
     pages = {}
@@ -602,7 +623,9 @@ def render(registry):
     if "introductionFile" in options:
         path = site_path(Path.cwd(), Path(options["introductionFile"]))
         introduction = read_text(path).rstrip("\r\n")
-    out = [page_head("Tags", False),
+    assets = list_module_assets(registry.config, options.get("listModules", []))
+    assets += "".join(asset_link(asset) for asset in options.get("listAssets", []))
+    out = [page_head("Tags", False, assets=assets),
            '<div class="my-links-container"><a href="." class="my-link">home</a></div>\n'
            '<h1 class="title">Tags</h1>\n', introduction + "\n",
            '<table class="tags">\n<thead><tr><th>Tag</th><th>Chapter</th>'

@@ -114,9 +114,13 @@ def validate_site_settings(config, root, errors):
         manifest = MODULES.get(name)
         if manifest and manifest.get("requiresDocuments") and not options.get("documents"):
             errors.append(f"config.json.modules.{name}.documents: expected a nonempty array")
-    tags = config.get("modules", {}).get("stable-tags", {})
+    tags = modules.get("stable-tags", {})
     if "documents" in tags:
         errors.append("modules.stable-tags: use assignDocuments to scope allocation; all live tags get badges")
+    for name in tags.get("listModules", []):
+        if name not in modules or not MODULES.get(name, {}).get("assets"):
+            errors.append(f"config.json.modules.stable-tags.listModules: expected an enabled module "
+                          f"with browser assets: {name!r}")
     if any(not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", commit)
            for commit in tags.get("restorationCommits", [])):
         errors.append("modules.stable-tags.restorationCommits: expected full Git commit hashes")

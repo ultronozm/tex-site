@@ -430,6 +430,7 @@ starting with `#` are ignored.
 | `environments` | `["problem","exercise","theorem","proposition","lemma","definition"]` | Statement environments to allocate and describe. |
 | `frontMatter` | `[]` | Basename globs for introductory sheets.  These sort first and use their chapter name directly.  The aux label `chap` supplies the chapter name or number, with the collection number or filename stem as a fallback. |
 | `introductionFile` | Built-in citation instructions | Trusted site-relative HTML fragment between the list heading and table. |
+| `listModules` | `[]` | Enabled modules with browser assets to load on `tags.html`, in order, before `listAssets`.  The list receives the site ID, configured title, and the selected modules' options in `tex-site-config`.  Use `["reference-previews"]` to preview linked statements. |
 | `listAssets` | `[]` | Site-relative CSS and JavaScript for `tags.html`, in order. |
 | `stylesheet` | Unset | Additional site-relative stylesheet linked last on the list and tag pages.  Both also link to `tex.css`. |
 | `restorationCommits` | `[]` | Full Git hashes of audited corrections of erroneous retirements.  A historical comparison spanning a listed commit permits only the exact retired/live row pairs in its first-parent diff that Git still attributes to that commit.  Later retirements remain binding. |

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import {readFile} from "node:fs/promises";
+import {execFileSync} from "node:child_process";
+import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import {test} from "node:test";
+import {fileURLToPath} from "node:url";
 import {chrome, until} from "../../modules/exercises/worker-template/tests/chrome.mjs";
 
 const root = "https://notes.test/collection/";
@@ -114,6 +118,50 @@ test("reference previews open by keyboard and use destination macros and the tab
   assert.equal(sheetRequests(), 2);
   assert.ok(!requests.includes(root + "other.html"));
   assert.deepEqual([...browser.errors, ...tab.errors], []);
+});
+
+test("reference previews open on the generated stable tag list", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "tex-site-tags-browser-"));
+  t.after(() => rm(cwd, {recursive: true, force: true}));
+  const sheet = `<!doctype html><title>Sample sheet</title>
+    <div id="lemma" data-tex-kind="lemma"><p>A tagged statement.</p>
+    <a class="stable-tag" href="tag/2222.html">2222</a></div>`;
+  const files = {
+    "config.json": JSON.stringify({site: {title: "Module Test"}, modules: {
+      "stable-tags": {listModules: ["reference-previews"]},
+      "reference-previews": {},
+    }}),
+    "tags.tsv": "2222\tsheet\tlemma\n",
+    "sheet.tex": String.raw`\begin{document}\begin{lemma}\label{lemma}\end{lemma}\end{document}`,
+    "sheet.aux": String.raw`\newlabel{lemma}{{1}{1}}`,
+    "sheet.html": sheet,
+  };
+  await Promise.all(Object.entries(files).map(([name, body]) => writeFile(join(cwd, name), body)));
+  execFileSync("git", ["init", "-q"], {cwd});
+  execFileSync("git", ["add", "--", "sheet.tex"], {cwd});
+  const cli = fileURLToPath(new URL("../../bin/tex-site", import.meta.url));
+  execFileSync(cli, ["tags", "render"], {cwd});
+
+  const statement = 'a[href="sheet.html#lemma"]';
+  const browser = await chrome(t, async ({url}) => {
+    if (url === root + "tags.html") return html(await readFile(join(cwd, "tags.html")));
+    if (url === root + "sheet.html") return html(sheet);
+    if (url === root + "tex-site/reference-previews/reference-preview.js") {
+      return js(await asset("reference-previews/reference-preview.js"));
+    }
+    if (url === root + "tex-site/reference-previews/reference-preview.css") {
+      return new Response(await asset("reference-previews/reference-preview.css"), {
+        headers: {"content-type": "text/css"},
+      });
+    }
+    return new Response("", {status: 404});
+  });
+  await browser.go(root + "tags.html", statement);
+  await browser.press("Tab");
+  await browser.evaluate(`document.querySelector(${JSON.stringify(statement)}).focus()`);
+  assert.match(await until(() => browser.text(preview), "Tag list preview did not open"), /A tagged statement\./);
+  assert.ok(await browser.evaluate(`sessionStorage.getItem("module-test:reference-page:${root}sheet.html")`));
+  assert.deepEqual(browser.errors, []);
 });
 
 const giscus = "https://giscus.app";

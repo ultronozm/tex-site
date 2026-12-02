@@ -491,6 +491,15 @@ class RepositoryTest(unittest.TestCase):
             self.assertIn("site.assets", str(raised.exception))
             self.assertIn("modules.demo.documents", str(raised.exception))
 
+    def test_stable_tags_list_modules_require_enabled_browser_modules(self):
+        modules = {"stable-tags": {}, "chapters": {}, "reference-previews": {}}
+        for value in ("reference-previews", [1], ["missing"], ["comments"], ["chapters"]):
+            with self.subTest(value=value):
+                modules["stable-tags"]["listModules"] = value
+                write("config.json", json.dumps({"modules": modules}))
+                with self.assertRaisesRegex(cli.ConfigError, r"modules\.stable-tags\.listModules"):
+                    cli.read_config()
+
     def test_exercises_validates_switches_endpoints_and_providers(self):
         for key, value in (
             ("hints", "true"), ("readingCards", 0), ("indexPanel", None), ("indexLinks", "unknown"),
