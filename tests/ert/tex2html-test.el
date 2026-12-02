@@ -168,6 +168,70 @@
     (tex2html-postprocess-file (concat stem ".html") tex)
     (tex2html-test--read (concat stem ".html"))))
 
+(ert-deftest tex2html-test-number-unlabeled-statements ()
+  "Infer only supported counters, using aux numbers as seeds and prefixes."
+  (tex2html-test--in-content-root
+    (let ((body (concat
+                 "<h1 class=\"title\">Title</h1>\n"
+                 "<div class=\"theorem\"><p><strong>Theorem 21</strong>.</p></div>\n"
+                 "<div class=\"fact\"><p><strong>Fact 21</strong>.</p></div>\n"
+                 "<h1 id=\"one\">One</h1>\n"
+                 "<div class=\"theorem\"><p><strong>Theorem 22</strong>.</p></div>\n"
+                 "<div class=\"lemma\" id=\"later\"><p><strong>Lemma 23</strong>.</p></div>\n"
+                 "<h2 id=\"sub\">Subsection</h2>\n"
+                 "<h1 class=\"unnumbered\">Aside</h1>\n"
+                 "<div class=\"theorem unnumbered\"><p><strong>Theorem 24</strong>.</p></div>\n"
+                 "<div class=\"theorem\"><p><strong>Theorem 25</strong>.</p></div>\n"
+                 "<div class=\"remark\"><p><strong>Remark 26</strong>.</p></div>\n"
+                 "<div class=\"note\"><p><strong>Note 26</strong>.</p></div>\n"
+                 "<div class=\"detail\"><p><strong>Detail 26</strong>.</p></div>\n"
+                 "<div class=\"special\"><p><strong>Special 26</strong>.</p></div>\n"
+                 "<div class=\"fact\"><p><strong>Fact 22</strong>.</p></div>\n"
+                 "<h1 id=\"appendix\">Appendix</h1>\n"
+                 "<div class=\"lemma\"><p><strong>Lemma 27</strong>.</p></div>\n"
+                 "<div id=\"missing\" class=\"lemma\"><p><strong>Lemma 28</strong>.</p></div>\n"
+                 "<div class=\"theorem\"><p><strong>Theorem 28</strong>.</p></div>\n"
+                 "<div class=\"fact\"><p><strong>Fact 23</strong>.</p></div>\n"
+                 "<h1 id=\"no-aux-number\">Unknown section number</h1>\n"
+                 "<div class=\"theorem\"><p><strong>Theorem 29</strong>.</p></div>\n"))
+          (aux (concat "\\newlabel{one}{{3.2}{1}}\n"
+                       "\\newlabel{later}{{3.2.7}{1}}\n"
+                       "\\newlabel{sub}{{3.2.1}{1}}\n"
+                       "\\newlabel{appendix}{{A}{2}}\n"))
+          (declarations (concat "\\newtheorem{lemma}[theorem]{Lemma}\n"
+                                "\\newtheorem{fact}{Fact}\n"
+                                "\\newtheorem*{remark}{Remark}\n"
+                                "% \\newtheorem{note}{Note}\n"
+                                "\\newtheorem{detail}{Detail}[subsection]\n"
+                                "\\newtheorem{special}{Special}\n"
+                                "\\renewcommand{\\thespecial}{\\thepage.\\arabic{special}}\n")))
+      (tex2html-test--write "lesson.tex" (concat "\\newtheorem{theorem}{Theorem}[section]\n"
+                                                declarations))
+      (tex2html-test--write "config.json" "{}")
+      (let ((html (tex2html-test--page "lesson.tex" body aux)))
+        (should (string-search "<strong>Theorem 21</strong>" html))
+        (should (string-search "<strong>Theorem 25</strong>" html))
+        (should (string-search "<strong>Lemma 3.2.7</strong>" html))
+        (tex2html-test--write "config.json" "{\"html\":{\"numberUnlabeled\":false}}")
+        (should (equal html (tex2html-test--page "lesson.tex" body aux))))
+      (tex2html-test--write "config.json" "{\"html\":{\"numberUnlabeled\":true}}")
+      (let ((html (tex2html-test--page "lesson.tex" body aux)))
+        (with-temp-buffer
+          (insert html)
+          (goto-char (point-min))
+          (dolist (heading '("Theorem 0.1" "Fact 1" "Theorem 3.2.1" "Lemma 3.2.7"
+                             "Theorem 24" "Theorem 3.2.8" "Remark 26" "Note 26"
+                             "Detail 26" "Special 26" "Fact 2" "Lemma A.1" "Lemma 28"
+                             "Theorem A.3" "Fact 3" "Theorem 29"))
+            (should (search-forward (concat "<p><strong>" heading "</strong>") nil t)))
+          (should (= (how-many "data-tex-number=" (point-min) (point-max)) 1)))
+        (should (string-search "data-tex-kind=\"lemma\" data-tex-number=\"3.2.7\"" html))
+        (tex2html-test--write "lesson.tex" (concat "\\newtheorem{theorem}{Theorem}\n"
+                                                  declarations
+                                                  "\\numberwithin{theorem}{section}\n"
+                                                  "\\begin{document}\n"))
+        (should (equal html (tex2html-test--page "lesson.tex" body aux)))))))
+
 (defun tex2html-test--page-config (html)
   "Read the single embedded site config in HTML."
   (let ((tag "<script type=\"application/json\" id=\"tex-site-config\">"))

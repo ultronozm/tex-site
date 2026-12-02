@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add `html.numberUnlabeled` to opt into LaTeX-style numbering of unlabeled
+  theorem-like headings with supported counters.
+
 ## 1.1.0 (2026-12-02)
 
 - Add the chapters module for numbering notes from an Org index and

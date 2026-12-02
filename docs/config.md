@@ -18,6 +18,7 @@ sets `site.title` to `"TeX notes"`.
 | `boxed-environments` | Array of strings | `[]` | `["observation"]` adds names to the converter's built-in and source-declared theorem-like environments for HTML postprocessing. |
 | `site` | Object | `{}` | `{"githubRepository": "OWNER/REPO"}` sets site metadata. |
 | `latex` | Object | `{}` | `{"shellEscape": false}` sets compilation and CI options. |
+| `html` | Object | `{}` | `{"numberUnlabeled": true}` enables inferred statement numbering in HTML. |
 | `build` | Object | `{}` | `{"rebuildAllOn": ["shared/**"]}` sets build extensions and extra deployment paths. |
 | `modules` | Object | `{}` | `{"reference-previews": {}}` enables a module. |
 
@@ -69,6 +70,27 @@ commands use your installed TeX Live and packages.
   "yax"
 ]
 ```
+
+## HTML
+
+| Key | Type | Default | Example and effect |
+| --- | --- | --- | --- |
+| `html.numberUnlabeled` | Boolean | `false` | `true` uses LaTeX counter declarations to number unlabeled theorem-like headings. |
+
+The converter reads `\newtheorem` declarations in the note.  A plain
+declaration creates an independent counter, `[counter]` before the display
+name shares a declared counter, and `[section]` after the display name
+resets the counter at each numbered level-one heading.  A preamble
+`\numberwithin{counter}{section}` also sets a section reset.  The converter
+uses the heading's aux number as the prefix for section counters and starts
+with prefix `0` before the first section.  Labeled statements seed their
+counters from their aux numbers.
+
+Unlabeled statements keep Pandoc's numbering for starred environments,
+unsupported counters, and counters whose print format is redefined with
+`\renewcommand{\theCOUNTER}{...}` in the preamble.  Section counters also
+keep Pandoc's numbering in sections with no aux number.  The setting
+affects visible HTML headings.
 
 ## Build
 

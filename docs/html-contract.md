@@ -30,7 +30,10 @@ below apply after the core converter and its hooks have run.
 - A theorem-like div with an ID has `data-tex-kind="ENV"`.  When its
   label has a nonempty aux number, the div also has
   `data-tex-number="NUMBER"` and the numbered Pandoc heading shows that
-  number.  Unlabeled headings keep Pandoc's numbering.
+  number.  Unlabeled headings keep Pandoc's numbering unless
+  [`html.numberUnlabeled`](config.md#html) is enabled and the converter
+  can infer their counter.  Inferred numbers appear only in the visible
+  heading.  `data-tex-number` is reserved for aux numbers.
 - Math spans use Pandoc's `math inline` and `math display` classes.
   A labeled display row uses its explicit TeX tag if present, or a tag
   derived from its aux number.  Multiple labels on one row share the

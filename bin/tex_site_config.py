@@ -39,6 +39,7 @@ MODULES = module_registry(MODULES_DIRECTORY)
 SCHEMA = {
     "exclude": STRINGS,
     "boxed-environments": STRINGS,
+    "html": {"numberUnlabeled": bool},
     "site": {
         **dict.fromkeys(
             ("id", "title", "author", "email", "githubRepository", "sourceBranch", "commentsScript"),

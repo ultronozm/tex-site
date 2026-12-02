@@ -56,8 +56,9 @@ beside the notes.
 ## Consequences
 
 - **The PDF is authoritative.**  Labeled statements, equations and sections
-  carry LaTeX's numbers in HTML.  Unlabeled statements keep Pandoc's count.
-  Label anything you refer to.
+  carry LaTeX's numbers in HTML.  Unlabeled statements keep Pandoc's count
+  unless [`html.numberUnlabeled`](config.md#html) is enabled and the
+  converter can infer their counter.  Label anything you refer to.
 - **Leaving is free.**  Delete the starter files (`config.json`,
   `.github/workflows/site.yml`, `AGENTS.md` and `.gitignore`) and the deploy
   branch.  The LaTeX documents still compile on their own.

@@ -389,29 +389,120 @@ LABEL-NUMBER-HASH maps labels to numbers LaTeX assigned them."
         (push (match-string 1 line) names)))
     (append names (tex2html-config-get '("boxed-environments")))))
 
+(defun tex2html--theorem-counters (tex-file)
+  "Map the theorem environments declared in TEX-FILE to their counters.
+An independent counter has scope 'document or 'section.  A shared
+counter is named by a string.  A starred or unsupported declaration
+has value nil."
+  (let ((counters (make-hash-table :test 'equal))
+        (case-fold-search nil))
+    (when (and tex-file (file-readable-p tex-file))
+      (with-temp-buffer
+        (insert-file-contents tex-file)
+        (tex2html--strip-tex-comments)
+        (while (re-search-forward
+                "\\\\newtheorem\\(\\*\\)?[[:space:]]*{\\([^}]+\\)}" nil t)
+          (let ((starred (match-string 1))
+                (env (match-string 2))
+                shared)
+            (skip-chars-forward " \t\n")
+            (when (looking-at "\\[\\([^]]+\\)\\]")
+              (setq shared (string-trim (match-string 1)))
+              (goto-char (match-end 0))
+              (skip-chars-forward " \t\n"))
+            (puthash env
+                     (when (and (tex2html--read-tex-group) (not starred))
+                       (skip-chars-forward " \t\n")
+                       (cond
+                        (shared shared)
+                        ((looking-at "\\[[[:space:]]*section[[:space:]]*\\]") 'section)
+                        ((not (eq (char-after) ?\[)) 'document)))
+                     counters)))
+        (goto-char (point-min))
+        (let ((preamble-end (save-excursion
+                              (re-search-forward "\\\\begin[[:space:]]*{document}" nil t))))
+          (while (re-search-forward
+                  "\\\\numberwithin[[:space:]]*{\\([^}]+\\)}[[:space:]]*{\\([^}]+\\)}"
+                  preamble-end t)
+            (let ((counter (string-trim (match-string 1)))
+                  (parent (string-trim (match-string 2))))
+              (when (memq (gethash counter counters) '(section document))
+                (puthash counter (and (equal parent "section") 'section) counters))))
+          (goto-char (point-min))
+          ;; An explicit \theCOUNTER redefinition can change the printed number.
+          (while (re-search-forward
+                  "\\\\renewcommand\\*?[[:space:]]*{?[[:space:]]*\\\\the\\([[:alpha:]@]+\\)"
+                  preamble-end t)
+            (let ((counter (match-string 1)))
+              (when (gethash counter counters)
+                (puthash counter nil counters)))))))
+    counters))
+
+(defun tex2html--count-statement (counter counts number prefix)
+  "Advance COUNTER in COUNTS and return its number with optional PREFIX.
+If NUMBER comes from the aux file, use it to seed the count."
+  (if number
+      (when (string-match "[0-9]+\\'" number)
+        (puthash counter (string-to-number (match-string 0 number)) counts))
+    (let ((count (1+ (gethash counter counts 0))))
+      (puthash counter count counts)
+      (setq number (if prefix (format "%s.%d" prefix count)
+                     (number-to-string count)))))
+  number)
+
 (defun tex2html--number-statements (labels &optional tex-file)
-  "Annotate labeled theorem divs and give their headings LaTeX's numbers.
-LABELS is the aux label table.  TEX-FILE can declare additional theorem
-environments.  Unlabeled headings keep Pandoc's numbering."
-  (let ((environments (tex2html--theorem-environments tex-file)))
+  "Number theorem divs using aux LABELS and declarations in TEX-FILE.
+When html.numberUnlabeled is enabled, infer numbers for supported
+counters.  Only aux numbers are recorded in data-tex-number."
+  (let* ((infer (eq (tex2html-config-get '("html" "numberUnlabeled")) t))
+         (counters (and infer (tex2html--theorem-counters tex-file)))
+         (environments (if infer
+                           (append tex2html-theorem-names (tex2html--hash-keys counters)
+                                   (tex2html-config-get '("boxed-environments")))
+                         (tex2html--theorem-environments tex-file)))
+         (document-counts (make-hash-table :test 'equal))
+         (section-counts (make-hash-table :test 'equal))
+         (section-number "0"))
     (goto-char (point-min))
-    (while (re-search-forward "<div\\b[^>]*>" nil t)
+    (while (re-search-forward (if infer "<\\(?:div\\|h1\\)\\b[^>]*>" "<div\\b[^>]*>")
+                              nil t)
       (let* ((tag (match-string 0))
-             (id (tex2html-html-attribute "id" tag))
-             (classes (tex2html-html-attribute "class" tag))
-             (kind (cl-find-if (lambda (class) (member class environments))
-                               (split-string (or classes "")))))
-        (when (and id (not (string-empty-p id)) kind)
-          (let ((number (tex2html--label-number labels (xml-substitute-special id))))
-            (backward-char)
-            (unless (tex2html-html-attribute "data-tex-kind" tag)
-              (insert " data-tex-kind=\"" (xml-escape-string kind) "\""))
-            (when (and number (not (tex2html-html-attribute "data-tex-number" tag)))
-              (insert " data-tex-number=\"" (xml-escape-string number) "\""))
-            (forward-char)
-            (when (and number
-                       (looking-at "[[:space:]]*<p><strong>[^<]*? \\([0-9][0-9.]*\\)</strong>"))
-              (replace-match (xml-escape-string number) t t nil 1))))))))
+             (classes (split-string (or (tex2html-html-attribute "class" tag) "")))
+             (heading (string-prefix-p "<h1" tag))
+             (kind (unless heading
+                     (cl-find-if (lambda (class) (member class environments)) classes))))
+        (when (or heading kind)
+          (let* ((id (tex2html-html-attribute "id" tag))
+                 (label (unless (string-empty-p (or id ""))
+                          (xml-substitute-special id)))
+                 (number (and label (tex2html--label-number labels label))))
+            (if heading
+                (unless (or (member "title" classes) (member "unnumbered" classes))
+                  (setq section-number number)
+                  (clrhash section-counts))
+              (when label
+                (backward-char)
+                (unless (tex2html-html-attribute "data-tex-kind" tag)
+                  (insert " data-tex-kind=\"" (xml-escape-string kind) "\""))
+                (when (and number (not (tex2html-html-attribute "data-tex-number" tag)))
+                  (insert " data-tex-number=\"" (xml-escape-string number) "\""))
+                (forward-char))
+              (when (and infer (not (member "unnumbered" classes)))
+                (let* ((shared (gethash kind counters))
+                       (counter (if (stringp shared) shared kind))
+                       (scope (gethash counter counters))
+                       (counts (pcase scope
+                                 ('section (and section-number section-counts))
+                                 ('document document-counts))))
+                  (when counts
+                    (let ((counted (tex2html--count-statement
+                                    counter counts number
+                                    (and (eq scope 'section) section-number))))
+                      (unless label
+                        (setq number counted))))))
+              (when (and number
+                         (looking-at "[[:space:]]*<p><strong>[^<]*? \\([0-9][0-9.]*\\)</strong>"))
+                (replace-match (xml-escape-string number) t t nil 1)))))))))
 
 (defun tex2html--strip-tex-comments ()
   "Remove TeX comments from the current buffer."
