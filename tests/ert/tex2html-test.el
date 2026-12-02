@@ -522,6 +522,16 @@
             (should (< module css))
           (should-not module))))))
 
+(ert-deftest tex2html-reference-previews-publish-the-aux-chapter-number ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+                          "{\"modules\":{\"reference-previews\":{\"documents\":[\"chapter.tex\"]}}}")
+    (let ((aux "\\newlabel{chap}{{A1}{}{Title}{section.1}{}}\n"))
+      (should (string-search "<meta name=\"tex-site:chapter\" content=\"A1\">"
+                             (tex2html-test--page "chapter.tex" "" aux)))
+      (should-not (string-search "tex-site:chapter"
+                                 (tex2html-test--page "other.tex" "" aux))))))
+
 (ert-deftest tex2html-v1-index-git-history-uses-literal-filenames ()
   (tex2html-test--in-content-root
     (let ((name "note [v1].org")
@@ -665,3 +675,38 @@
         (should (= (how-many "data-sheet-progress=\"" (point-min) (point-max)) 3))
         (should-not (re-search-forward "<a href=\"other.html\"[^>]*data-sheet-progress" nil t))
         (should (re-search-forward "data-sheet-progress=\"\\[\\[&quot;ABCD&quot;,&quot;old&quot;\\]\\]\"" nil t))))))
+
+(ert-deftest tex2html-exercises-index-selects-chapter-and-explicit-links ()
+  (tex2html-test--in-content-root
+    (should (zerop (call-process "git" nil nil nil "init" "-q")))
+    (tex2html-test--write "config.json"
+      "{\"site\":{\"id\":\"parity\"},\"modules\":{\"chapters\":{},\"exercises\":{\"documents\":[\"*\"],\"indexLinks\":\"chapters\"}}}")
+    (dolist (name '("one" "two" "overview" "other"))
+      (tex2html-test--write (concat name ".tex") (concat "\\title{" name "}"))
+      (tex2html-test--write (concat name ".html")
+        (concat "<meta name=\"tex-site:source\" content=\"" name ".tex\">"
+                "<div id=\"ex:sum\" class=\"exercise\" data-progress-ids=\"[&quot;id&quot;]\">"
+                "<p><strong>Exercise 1.</strong></p></div>")))
+    (should (zerop (call-process "git" nil nil nil "add" "--" "one.tex" "two.tex"
+                                "overview.tex" "other.tex")))
+    (tex2html-test--write "index.org"
+      (concat "#+TITLE: Index\n#+INCLUDE: \"reading.org\"\n\n"
+              "[[file:one.html][Inline]]\n\n"
+              "#+ATTR_HTML: :class tex-site-exercises-index-link\n"
+              "[[file:overview.html][Overview]] · [[file:one.html][Other inline]]\n"))
+    (tex2html-test--write "reading.org"
+      (concat "- *Start at [[file:one.html][First]]* and [[file:two.html][Inline in item]]\n"
+              "  - [[file:two.html][Nested]]\n"
+              "- [[https://example.test/][External]] then [[file:one.html][After external]]\n"
+              "- [[file:one.html#ex:sum][Reference to exercise]]\n"
+              "- [[file:other.html][Outside chapter collection]]\n"))
+    (let ((process-environment (copy-sequence process-environment)))
+      (setenv "TEX_SITE_EXERCISE_CHAPTER_PAGES" "[\"one.html\",\"two.html\"]")
+      (tex2html-make-index))
+    (with-temp-buffer
+      (insert-file-contents "index.html")
+      (goto-char (point-min))
+      (let (annotated)
+        (while (re-search-forward "<a [^>]+data-sheet-progress=[^>]+>\\([^<]+\\)</a>" nil t)
+          (push (match-string 1) annotated))
+        (should (equal (nreverse annotated) '("First" "Nested" "Overview")))))))

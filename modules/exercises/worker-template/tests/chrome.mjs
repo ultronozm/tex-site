@@ -113,6 +113,11 @@ export async function chrome(t, route) {
         await call("Page.addScriptToEvaluateOnNewDocument", {source});
       },
       click: selector => evaluate(element(selector) + ".click()"),
+      async press(key) {
+        for (const type of ["keyDown", "keyUp"]) {
+          await call("Input.dispatchKeyEvent", {type, key, code: key});
+        }
+      },
       async clickTrusted(selector) {
         const {x, y} = await evaluate(`(() => {
           const node = ${element(selector)};

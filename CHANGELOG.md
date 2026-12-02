@@ -7,6 +7,9 @@
   contents, and bookmarks, and supply book metadata to the Org index.
 - Add opt-in site search with browser-side ranking and snippets, plus optional
   “Used in” backlinks that update across incremental builds.
+- Preview chapters and backlinks with destination-sheet math macros, add a
+  lazy giscus iframe transport, and let exercise counts follow chapter entries
+  on the index.
 
 ## 1.2.0 (2026-12-02)
 

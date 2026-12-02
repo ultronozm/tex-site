@@ -1,4 +1,4 @@
-"""Publish the TeX context that the exercises feedback client requests."""
+"""Supply exercise index data and publish the TeX context for feedback."""
 
 from fnmatch import fnmatchcase
 from html import escape
@@ -8,10 +8,21 @@ from pathlib import Path
 import re
 from urllib.parse import quote
 
+from tex_site_collection import read_collection
+
 
 ALTERNATE = re.compile(r'<link rel="alternate" type="text/plain"[^>]*>\n')
 COMMENTS = re.compile(r"(?m)(?<!\\)((?:\\\\)*)%[^\n]*(?:\n|$)")
 DEFINITIONS = re.compile(r"(?m)^\\(?:title\{|(?:re|new|provide)command\b|DeclareMathOperator\b).*$")
+
+
+def index_chapter_pages(config, documents):
+    """Return the chapter pages when the exercise index uses the chapters collection."""
+    modules = config.get("modules", {})
+    if modules.get("exercises", {}).get("indexLinks") == "chapters" and "chapters" in modules:
+        index = Path(modules["chapters"].get("index", "index.org"))
+        return [entry.stem + ".html" for entry in read_collection(Path.cwd(), index, documents)]
+    return None
 
 
 def feedback_options(config, name):

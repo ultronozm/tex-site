@@ -389,6 +389,28 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual(Path("index.org").read_text(), index)
         self.assertEqual(Path("chapters.tex").read_text(), "% committed table\n")
 
+    def test_build_passes_chapter_collection_to_exercise_index(self):
+        config = {
+            "site": {"id": "test"},
+            "modules": {
+                "chapters": {"index": "contents.org"},
+                "exercises": {"documents": ["*"], "indexLinks": "chapters"},
+            },
+        }
+        write("config.json", json.dumps(config))
+        write("contents.org", '#+INCLUDE: "part.org"\n- [[file:other.html][1. Other]]\n')
+        write("part.org", "- [[file:note.html][1. Note]] [[file:inline.html][Inline]]\n")
+        for name in ("note", "inline", "other"):
+            write(f"{name}.tex")
+        cli.git("add", ".")
+        args = argparse.Namespace(previous="", since=None, all=True, fresh=False, force=[], strict=False)
+        with patch.object(cli, "build_tex"), patch.object(cli, "build_org"), \
+                patch.object(cli, "make_index", return_value=True) as index, \
+                patch.object(cli, "check_links", return_value=True):
+            self.assertEqual(cli.build(args), 0)
+        self.assertEqual(json.loads(index.call_args.args[0]["TEX_SITE_EXERCISE_CHAPTER_PAGES"]),
+                         ["note.html", "other.html"])
+
     def test_preview_updates_chapters_in_the_working_tree_before_copying(self):
         write("config.json", '{"modules":{"chapters":{}}}')
         write("index.org", '#+INCLUDE: "guide.org"\n')
@@ -471,7 +493,7 @@ class RepositoryTest(unittest.TestCase):
 
     def test_exercises_validates_switches_endpoints_and_providers(self):
         for key, value in (
-            ("hints", "true"), ("readingCards", 0), ("indexPanel", None),
+            ("hints", "true"), ("readingCards", 0), ("indexPanel", None), ("indexLinks", "unknown"),
             ("readingCards", {}), ("readingCards", {"exclude": "*.tex"}),
             ("readingCards", {"exclude": [False]}), ("hints", {"exclude": False}),
             ("environments", []), ("environments", ["two words"]),
@@ -495,6 +517,17 @@ class RepositoryTest(unittest.TestCase):
         }}}
         write("config.json", json.dumps(config))
         self.assertEqual(cli.read_config()[0], config)
+
+    def test_comments_transport_accepts_script_and_iframe(self):
+        for transport in ("script", "iframe", "unknown"):
+            with self.subTest(transport=transport):
+                config = {"modules": {"comments": {"transport": transport}}}
+                write("config.json", json.dumps(config))
+                if transport == "unknown":
+                    with self.assertRaisesRegex(cli.ConfigError, r"modules\.comments\.transport"):
+                        cli.read_config()
+                else:
+                    self.assertEqual(cli.read_config()[0], config)
 
     def test_exercise_context_is_carried_and_published_by_exact_path(self):
         write("previous/note [1].txt", "public feedback context")

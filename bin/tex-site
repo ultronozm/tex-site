@@ -22,7 +22,7 @@ from tex_site_book import BookError, book_output, build_book, previous_book, rem
 from tex_site_chapters import chapter_changes, chapters_output, stale_message, write_changes
 from tex_site_collection import CollectionError, site_path
 from tex_site_config import ConfigError, MODULES, read_config, warn
-from tex_site_exercises import feedback_options, publish_context
+from tex_site_exercises import feedback_options, index_chapter_pages, publish_context
 from tex_site_search import publish_search, search_artifact
 
 
@@ -729,7 +729,11 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
                                    protected, previous))
     for phase in ("after", "index", "final"):
         if phase == "index":
-            if not make_index(env, book_macros):
+            index_env = env.copy()
+            chapter_pages = index_chapter_pages(config, documents)
+            if chapter_pages is not None:
+                index_env["TEX_SITE_EXERCISE_CHAPTER_PAGES"] = json.dumps(chapter_pages)
+            if not make_index(index_env, book_macros):
                 problems.append("Index generation failed.")
         else:
             for command in settings.get(phase, []):

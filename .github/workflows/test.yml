@@ -33,6 +33,8 @@ jobs:
         run: node --test tests/exercises/*.test.mjs
       - name: Test search in Chrome
         run: node --test tests/search/*.test.mjs
+      - name: Test reference previews and comments in Chrome
+        run: node --test tests/modules/*.test.mjs
 
       - name: Read TeX Live settings
         id: texlive

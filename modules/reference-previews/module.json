@@ -1,5 +1,6 @@
 {
   "name": "reference-previews",
-  "description": "Preview linked statements, equations, sections, citations, and footnotes.",
-  "assets": ["reference-preview.css", "reference-preview.js"]
+  "description": "Preview linked statements, equations, sections, chapters, citations, and footnotes.",
+  "assets": ["reference-preview.css", "reference-preview.js"],
+  "elisp": "reference-previews.el"
 }

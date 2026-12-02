@@ -102,20 +102,23 @@ def validate(value, schema, location, errors):
 
 def validate_site_settings(config, root, errors):
     site = config.get("site", {})
+    modules = config.get("modules", {})
     for asset in site.get("assets", []):
         path = Path(asset)
         if (path.is_absolute() or ".." in path.parts or path.suffix not in {".css", ".js"}
                 or not (root / path).is_file()
                 or not (root / path).resolve().is_relative_to(root.resolve())):
             errors.append(f"config.json.site.assets: expected an existing site-relative CSS or JS file: {asset}")
-    for name, options in config.get("modules", {}).items():
+    for name, options in modules.items():
         manifest = MODULES.get(name)
         if manifest and manifest.get("requiresDocuments") and not options.get("documents"):
             errors.append(f"config.json.modules.{name}.documents: expected a nonempty array")
-    if "exercises" in config.get("modules", {}):
+    if "exercises" in modules:
         if not site.get("id", "").strip():
             errors.append("config.json.site.id: set a nonempty storage namespace when exercises are enabled")
-        validate_exercises(config["modules"]["exercises"], errors)
+        validate_exercises(modules["exercises"], errors)
+    if modules.get("comments", {}).get("transport", "script") not in {"script", "iframe"}:
+        errors.append("config.json.modules.comments.transport: expected script or iframe")
     book = config.get("modules", {}).get("chapters", {}).get("book")
     if book is not None:
         packages = config.get("latex", {}).get("texlive", {}).get("packages", TEXLIVE_PACKAGES)
@@ -138,6 +141,8 @@ def validate_search(options, errors):
 
 def validate_exercises(options, errors):
     location = "config.json.modules.exercises"
+    if options.get("indexLinks", "all") not in {"all", "chapters"}:
+        errors.append(f"{location}.indexLinks: expected all or chapters")
     environments = options.get("environments", ["problem", "exercise"])
     if not environments or any(not kind or any(char.isspace() for char in kind) for kind in environments):
         errors.append(f"{location}.environments: expected nonempty TeX environment names")
