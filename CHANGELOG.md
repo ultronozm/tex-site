@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add opt-in stable tags with permanent citation pages, registry history checks,
+  explicit allocation, and compatible exercise progress IDs.
+
 - Add a workbook setup guide and a two-sheet example workbook checked in CI.
 
 ## 1.2.0 (2026-12-02)

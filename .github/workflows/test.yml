@@ -49,6 +49,9 @@ jobs:
       - name: Install pandoc 3.12
         run: bin/tex-site-install-pandoc
 
+      - name: Test stable tag allocation, history and incremental publication
+        run: python3 tests/test_stable_tags.py
+
       - name: Build the fixture
         run: bin/tex-site build --root tests/fixtures/basic --all
       - name: Check the built fixture

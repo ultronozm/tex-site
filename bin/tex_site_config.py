@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import uuid
@@ -109,6 +110,19 @@ def validate_site_settings(config, root, errors):
         manifest = MODULES.get(name)
         if manifest and manifest.get("requiresDocuments") and not options.get("documents"):
             errors.append(f"config.json.modules.{name}.documents: expected a nonempty array")
+    tags = config.get("modules", {}).get("stable-tags", {})
+    if "documents" in tags:
+        errors.append("modules.stable-tags: use assignDocuments to scope allocation; all live tags get badges")
+    if any(not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", commit)
+           for commit in tags.get("restorationCommits", [])):
+        errors.append("modules.stable-tags.restorationCommits: expected full Git commit hashes")
+    if "stylesheet" in tags and Path(tags["stylesheet"]).suffix != ".css":
+        errors.append("modules.stable-tags.stylesheet: expected a CSS filename")
+    if "registry" in tags:
+        path = Path(tags["registry"])
+        if (path.is_absolute() or path.suffix != ".tsv" or not
+                (root / path).resolve().is_relative_to(root.resolve())):
+            errors.append("modules.stable-tags.registry: expected a .tsv file within the site")
     if "exercises" in config.get("modules", {}):
         if not site.get("id", "").strip():
             errors.append("config.json.site.id: set a nonempty storage namespace when exercises are enabled")

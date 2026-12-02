@@ -152,6 +152,7 @@ See [Modules](modules.md) for examples and browser behavior.
 | `modules.chapters` | Object | Omitted | `{}` enables chapter numbering from the index. |
 | `modules.chapters.index` | String | `"index.org"` | `"reading-order.org"` selects the Org source for chapter numbering.  Site index export still uses `index.org` or the engine template. |
 | `modules.chapters.output` | String | `"chapters.tex"` | `"shared/numbers.tex"` sets the LaTeX table path.  Update your notes' `\input` to match. |
+| `modules.stable-tags` | Object | Omitted | `{}` publishes the permanent citations in `tags.tsv`.  See [stable tag options and author commands](modules.md#stable-tags). |
 | `modules.reference-previews` | Object | Omitted | `{}` enables previews.  It has no module-specific options. |
 | `modules.comments` | Object | Omitted | `{"repo": "OWNER/REPO", "repoId": "REPO_ID", "category": "General", "categoryId": "CATEGORY_ID"}` enables the discussion widget on TeX pages. |
 | `modules.comments.repo` | String | Required by widget | `"OWNER/REPO"` is the Discussions repository. |
