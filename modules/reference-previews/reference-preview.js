@@ -4,7 +4,7 @@
   const hover = matchMedia("(hover: hover) and (pointer: fine)");
   const blocks = "div[id][data-tex-kind]";
   const headings = "h1,h2,h3,h4,h5,h6";
-  const entries = ".thebibliography > p, .csl-entry, [role='doc-biblioentry']";
+  const entries = ".thebibliography > .bib-entry, .thebibliography > p, .csl-entry, [role='doc-biblioentry']";
   const footnotes = ".footnotes > ol > li, [role='doc-endnote'], [role='doc-footnote']";
   const pages = new Map();
   const previews = new Map();
