@@ -2,6 +2,7 @@
 """Exercise the search parser, index publication, and incremental backlinks."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -14,6 +15,12 @@ sys.path.insert(0, str(REPO / "bin"))
 
 from tex_site_config import ConfigError, read_config
 from tex_site_search import REGIONS, STYLESHEET, publish_search
+
+# Run builds as a local user would: in GitHub Actions the CLI writes its
+# summary to the step summary instead of stdout.
+for _name in ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_STEP_SUMMARY"):
+    os.environ.pop(_name, None)
+
 
 
 def html(root, name, body, head=""):

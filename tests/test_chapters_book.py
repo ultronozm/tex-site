@@ -2,6 +2,7 @@
 """Check the chapters book through configuration, build, and snapshot reuse."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,6 +18,12 @@ sys.path.insert(0, str(ROOT / "bin"))
 
 from tex_site_collection import CollectionError, read_collection
 from tex_site_config import ConfigError, read_config
+
+# Run builds as a local user would: in GitHub Actions the CLI writes its
+# summary to the step summary instead of stdout.
+for _name in ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_STEP_SUMMARY"):
+    os.environ.pop(_name, None)
+
 
 
 class BookTest(unittest.TestCase):

@@ -1,6 +1,7 @@
 """Registry and build tests in an independent Git site."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,6 +9,12 @@ import tempfile
 import unittest
 
 from check_site import ExercisePage
+
+# Run builds as a local user would: in GitHub Actions the CLI writes its
+# summary to the step summary instead of stdout.
+for _name in ("GITHUB_ACTIONS", "GITHUB_EVENT_NAME", "GITHUB_STEP_SUMMARY"):
+    os.environ.pop(_name, None)
+
 
 
 ROOT = Path(__file__).resolve().parents[1]
