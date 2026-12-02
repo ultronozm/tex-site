@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.1 (2026-12-02)
 
 - Let stable tags load enabled browser modules and their configuration on
   `tags.html` with `listModules`.  This enables reference previews on the tag list.
