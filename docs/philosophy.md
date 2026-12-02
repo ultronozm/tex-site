@@ -63,6 +63,24 @@ they apply to.
 - **The engine is replaceable.**  Sites pin an engine version.  They upgrade
   when they choose, and never merge the engine's code into their own.
 
+## Related tools
+
+tex-site combines things other tools do well, for one purpose: publishing a
+folder of independent LaTeX notes, linked as their PDFs are.
+
+- **LaTeX-to-HTML converters** (LaTeXML, tex4ht, plasTeX, lwarp, pandoc)
+  turn one document into a web page.  tex-site uses pandoc for that step and
+  adds what a collection needs: LaTeX's own numbers on the page, links
+  between notes, a PDF beside each page, and an index.
+- **Gerby**, behind the Stacks project and Kerodon, publishes one large
+  LaTeX book as a searchable website with permanent tags, served by a
+  database-backed application.  tex-site is for many small notes and
+  produces a static site.
+- **Lean blueprints** publish one LaTeX document from GitHub on each push,
+  with a dependency graph, for a formalization project.
+- **Quarto, Forester and PreTeXt** build linked sites and books from their
+  own source formats.  With tex-site the source stays LaTeX.
+
 ## What it is not
 
 It is not a content management system, and it has no format of its own.  It

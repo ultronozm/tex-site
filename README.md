@@ -9,7 +9,8 @@ documents linked with the `xr-hyper` package.  Compiled offline with
 `pdflatex`, they already form a hyperlinked library of PDFs.  tex-site
 presents them on the web: commit a `.tex` file, push, and it is published.
 Take the site away and the linked LaTeX and PDF files remain; every feature
-must keep it that way.  See [Design philosophy](docs/philosophy.md).
+must keep it that way.  See [Design philosophy](docs/philosophy.md), which also
+compares tex-site with related tools.
 
 Org notes are supported too and get an HTML page.
 
