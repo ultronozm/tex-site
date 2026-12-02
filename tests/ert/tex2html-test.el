@@ -1,11 +1,11 @@
 ;;; tex2html-test.el --- tests for tex2html.el  -*- lexical-binding: t; -*-
 
-;; Run from this directory with
+;; Run from engine/ with
 ;;
-;;   emacs -Q --batch -l tex2html.el -l tex2html-test.el -f ert-run-tests-batch-and-exit
+;;   emacs -Q --batch -l tex2html.el -l ../tests/ert/tex2html-test.el -f ert-run-tests-batch-and-exit
 ;;
-;; They need neither pandoc nor LaTeX: the HTML is written out by hand,
-;; in the shape that pandoc gives it.
+;; The ERT tests use hand-written Pandoc HTML.  run-pandoc-smoke.sh
+;; exercises the real Pandoc and LaTeX toolchain.
 
 ;;; Code:
 
@@ -131,7 +131,7 @@
                   (let ((s (buffer-string)))
                     (should (string-search "§1. One" s))
                     (should (string-search "<strong>Theorem 2.3</strong>" s))
-                    (should (string-search "data-reference=\"eq:a\">\\((7)\\)</a>" s))
+                    (should (string-search "data-reference=\"eq:a\">(7)</a>" s))
                     (should (string-search "data-reference=\"thm:a\">2.3</a>" s))
                     (should (string-search "<a href=\"#ref-X\"" s))
                     (should (string-search "<span id=\"eq:a\" class=\"math display\">" s))
@@ -139,6 +139,343 @@
               (set-buffer-modified-p nil)
               (kill-buffer))))
       (delete-directory dir t))))
+
+(defmacro tex2html-test--in-content-root (&rest body)
+  "Run BODY in a temporary content root."
+  (declare (indent 0))
+  `(let* ((dir (make-temp-file "tex2html-content" t))
+          (default-directory (file-name-as-directory dir)))
+     (unwind-protect (progn ,@body)
+       (delete-directory dir t))))
+
+(defun tex2html-test--write (file text)
+  "Write TEXT to FILE in the test content root."
+  (with-temp-file file (insert text)))
+
+(defun tex2html-test--read (file)
+  "Return the contents of FILE."
+  (with-temp-buffer (insert-file-contents file) (buffer-string)))
+
+(defun tex2html-test--page (tex body &optional aux)
+  "Create and postprocess a Pandoc page for TEX with BODY and AUX."
+  (let ((stem (file-name-sans-extension tex)))
+    (unless (file-exists-p tex)
+      (tex2html-test--write tex ""))
+    (tex2html-test--write (concat stem ".aux") (or aux ""))
+    (tex2html-test--write
+     (concat stem ".html") (concat "<html><head><style></style></head><body>"
+                                  body "</body></html>"))
+    (tex2html-postprocess-file (concat stem ".html") tex)
+    (tex2html-test--read (concat stem ".html"))))
+
+(defun tex2html-test--page-config (html)
+  "Read the single embedded site config in HTML."
+  (let ((tag "<script type=\"application/json\" id=\"tex-site-config\">"))
+    (should (string-match (concat (regexp-quote tag) "\\([^<]+\\)</script>") html))
+    (should-not (string-search tag html (match-end 0)))
+    (json-parse-string (match-string 1 html))))
+
+(ert-deftest tex2html-v1-balanced-aux ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write
+     "n.aux"
+     (concat "\\newlabel{first}{{{A1}}{2}{A title with {braces}}{equation.1}{}}\n"
+             "\\newlabel{nested}{{{A{B}C}}{3}{Escaped \\} within braces}{}{}}\n"
+             "\\newlabel{partial}{{{A}B}{1}}\n"
+             "\\newlabel{empty}{{}{4}}\n"
+             "\\newlabel{broken}{{B}{1}\n"
+             "\\newlabel{valid}{{4}{5}}\n"))
+    (let ((labels (tex2html-label-number-hash-table "n.aux")))
+      (should (equal (gethash "first" labels) "A1"))
+      (should (equal (gethash "nested" labels) "A{B}C"))
+      (should (equal (gethash "partial" labels) "{A}B"))
+      (should (equal (gethash "empty" labels) ""))
+      (should-not (gethash "broken" labels))
+      (should (equal (gethash "valid" labels) "4")))))
+
+(ert-deftest tex2html-v1-mixed-display-tags-and-existing-id ()
+  (let ((html (tex2html-test--edit
+                  (concat "<span class=\"math display\" id=\"old\">\\[\\begin{align}\n"
+                          "a&=1 \\label{one} % \\tag{old}\\\\ \\label{ghost}\n"
+                          "\\begin{aligned} b&=2\\\\c&=3\\end{aligned} \\tag*{A1}\\\\\n"
+                          "d&=4 \\label{two} % \\tag*{skip}\\\\\n"
+                          "\\label{alias}\n"
+                          "\\end{align}\\]</span>")
+                (tex2html--label-displays
+                 (tex2html-test--numbers "one" "1" "two" "2" "alias" "2")))))
+    (should (string-search "<span id=\"one\"></span><span id=\"two\"></span><span id=\"alias\"></span>" html))
+    (should (string-search "id=\"old\"" html))
+    (should-not (string-search "id=\"ghost\"" html))
+    ;; A separator and a tag inside the comment do not split or tag the row.
+    (should-not (string-search "\\label{one}\\tag" html))
+    (should (string-search "\\end{aligned} \\tag*{A1}" html))
+    (should (string-search "\\label{two}\\tag{2}" html))
+    (should-not (string-search "\\label{alias}" html))))
+
+(ert-deftest tex2html-v1-aligned-and-expanded-accents ()
+  (let ((html (tex2html-test--edit
+                  (concat "<span class=\"math display\">\\[\\begin{aligned}"
+                          "a&=1\\label{a}\\\\b&=2\\label{b}\\end{aligned}\\]</span>"
+                          "<span class=\"math display\">\\[\\begin{aligned}"
+                          "x&=1\\\\y&=2\\end{aligned}\\]</span>"
+                          "<span class=\"math display\">\\[\\begin{equation}"
+                          "\\left\\{\\begin{aligned}x&=1\\\\y&=2\\end{aligned}\\right."
+                          "\\label{nested}\\end{equation}\\]</span>"
+                          "<span class=\"math inline\">\\(\\bar\\mathbb{F}_{2}"
+                          "+\\widehat \\boldsymbol{x_{0}}+\\mathop{g}_{h}\\)</span>"
+                          "<code>\\bar\\mathbb{F}</code>")
+                (tex2html--label-displays (tex2html-test--numbers "a" "1" "b" "2" "nested" "3"))
+                (tex2html--fix-math))))
+    (should (string-search "\\begin{align}a&=1\\label{a}\\tag{1}\\\\b&=2\\label{b}\\tag{2}\\end{align}" html))
+    (should (string-search "\\begin{aligned}x&=1\\\\y&=2\\end{aligned}\\]" html))
+    (should (string-search "\\end{aligned}\\right.\\label{nested}\\tag{3}\\end{equation}" html))
+    (should (string-search "\\bar{\\mathbb{F}}_{2}+\\widehat {\\boldsymbol{x_{0}}}+{\\mathop{g}}_{h}" html))
+    (should (string-search "<code>\\bar\\mathbb{F}</code>" html))))
+
+(ert-deftest tex2html-v1-mathjax-macros ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write
+     "n.tex"
+     (concat "% \\newcommand{\\commented}{wrong}\n"
+             "\\newcommand{\\F}{\\mathbb{F}}\n"
+             "\\renewcommand{\\F}{\\mathbb{Q}}\n"
+             "\\providecommand{\\F}{wrong}\n"
+             "\\providecommand{\\X}{ok}\n"
+             "\\newcommand{\\foo}[2][z]{{#1}_{#2}}\n"
+             "\\DeclareMathOperator*{\\dist}{dist}\n"
+             "\\def\\D{d} \\def\\raw{</script>}\n"
+             "\\def\\arg#1{#1}\n"
+             "\\renewcommand{\\thesection}{wrong}\n"
+             "\\begin{document}\\newcommand{\\after}{wrong}"))
+    (let ((macros (tex2html-mathjax-macros "n.tex")))
+      (should (equal (cdr (assoc "F" macros)) "\\mathbb{Q}"))
+      (should (equal (cdr (assoc "X" macros)) "ok"))
+      (should (equal (cdr (assoc "foo" macros)) ["{#1}_{#2}" 2 "z"]))
+      (should (equal (cdr (assoc "dist" macros)) "\\operatorname*{dist}"))
+      (should (equal (cdr (assoc "D" macros)) "d"))
+      (dolist (name '("commented" "arg" "thesection" "after"))
+        (should-not (assoc name macros))))
+    (let ((html (tex2html-test--edit
+                    "<head><script defer src=\"https://example.test/MathJax/tex-chtml.js\"></script></head>"
+                  (tex2html-add-mathjax-macros "n.tex")
+                  (tex2html-add-mathjax-macros "n.tex"))))
+      (should (< (string-search "window.MathJax" html) (string-search "src=" html)))
+      (should (string-search "\"raw\":\"\\u003c/script>\"" html))
+      (should (= 1 (with-temp-buffer
+                     (insert html)
+                     (how-many "window.MathJax" (point-min) (point-max))))))))
+
+(ert-deftest tex2html-v1-external-references-and-toc ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "n.tex" "\\externaldocument[x-]{sibling}\n")
+    (tex2html-test--write "sibling.aux" "\\newlabel{eq:a}{{{A1}}{1}{}{}{}}\n")
+    (let ((html (tex2html-test--page
+                 "n.tex"
+                 (concat "<nav><a href=\"#section\" id=\"toc-section\">Old text</a></nav>"
+                         "<h1 class=\"heading\" id=\"section\">Title <em>text</em>"
+                         " <a href=\"#link\">Link</a></h1>"
+                         "<a href=\"#x-eq:a\" data-reference-type=\"eqref\""
+                         " data-reference=\"x-eq:a\">?</a>"
+                         "<a href=\"sibling.pdf\">Sibling</a>")
+                 "\\newlabel{section}{{2}{1}}\n")))
+      (should (string-search "href=\"sibling.html#eq:a\" data-reference-type=\"eqref\" data-reference=\"x-eq:a\">(A1)</a>" html))
+      (should (string-search "href=\"sibling.html\">Sibling</a>" html))
+      (should (string-search "id=\"section\">§2. Title <em>text</em> <a href=\"#link\">Link</a></h1>" html))
+      (should (string-search "id=\"toc-section\">§2. Title <em>text</em> Link</a>" html)))))
+
+(ert-deftest tex2html-v1-bibliography ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write
+     "n.tex"
+     (concat "\\begin{thebibliography}{99}\n"
+             "% \\bibitem{commented} Ignore\n"
+             "\\bibitem[Key]{first} First line.\n\nNext paragraph.\n"
+             "\\bibitem{second} Last item.\n"
+             "\\end{thebibliography}"))
+    (cl-letf (((symbol-function 'tex2html--render-bib-entry)
+               (lambda (tex) (concat "<p>" (replace-regexp-in-string "\n\n" "</p><p>" tex) "</p>"))))
+      (let ((html (tex2html-test--edit
+                      (concat "<p><span class=\"citation\" data-cites=\"first second\">"
+                              "(<strong>first?</strong>, Ch. 4; <strong>second?</strong>)</span>"
+                              " <span class=\"citation\" data-cites=\"missing\">"
+                              "(<strong>missing?</strong>)</span></p>"
+                              "<div class=\"thebibliography\"><p>Merged.</p></div>")
+                    (tex2html--fix-bibliography "n.tex"))))
+        (should (string-search "[<a href=\"#ref-first\">Key</a>, Ch. 4; <a href=\"#ref-second\">1</a>]" html))
+        (should (string-search "id=\"ref-first\">\n<p><span class=\"bib-label\">[Key]</span> First line.</p><p>Next paragraph.</p>" html))
+        (should (string-search "id=\"ref-second\">\n<p><span class=\"bib-label\">[1]</span> Last item.</p>" html))
+        (should (string-search "(<strong>missing?</strong>)" html))
+        (should-not (string-search "Merged." html))
+        (should-not (string-search "ref-commented" html))))))
+
+(ert-deftest tex2html-v1-annotations-and-module-gating ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write
+     "config.json"
+     (concat "{\"site\":{\"githubRepository\":\"owner/repository\"},"
+             "\"modules\":{\"exercises\":{\"documents\":[\"lesson-[12]?.tex\"],"
+             "\"other\":{},\"empty\":[],\"text\":\"</script>\"},\"missing\":{}}}"))
+    (let* ((body (concat "<div class=\"problem\" id=\"p&amp;q\"><p><strong>Problem 5</strong>.</p></div>"
+                         "<div id=\"no-number\" class=\"exercise\"><p><strong>Exercise</strong>.</p></div>"
+                         "<div id=\"custom\" class=\"result\"><p><strong>Result 4</strong>.</p></div>"
+                         "<div class=\"irrelevant\" id=\"unrelated\"><p><strong>Headline 5</strong>.</p></div>"))
+           (aux (concat "\\newlabel{p&q}{{2.3}{1}}\n"
+                        "\\newlabel{custom}{{A.4}{1}}\n"
+                        "\\newlabel{unrelated}{{8}{1}}\n")))
+      (tex2html-test--write "lesson-1a.tex" "\\newtheorem{result}{Result}")
+      (let* ((active (tex2html-test--page "lesson-1a.tex" body aux))
+             (inactive (tex2html-test--page "Lesson-1a.tex" body aux))
+             (config (tex2html-test--page-config active))
+             (options (gethash "exercises" (gethash "modules" config))))
+        (should (string-search "<meta name=\"tex-site:source\" content=\"lesson-1a.tex\">" active))
+        (should (string-search "data-tex-kind=\"problem\" data-tex-number=\"2.3\"" active))
+        (should (string-search "<strong>Problem 2.3</strong>" active))
+        (should (string-search "id=\"no-number\" class=\"exercise\" data-tex-kind=\"exercise\" data-progress-ids=" active))
+        (should (string-search "data-tex-kind=\"result\" data-tex-number=\"A.4\"" active))
+        (should (string-search "id=\"unrelated\"><p><strong>Headline 5</strong>" active))
+        (should (string-search "data-progress-ids=\"[&quot;lesson-1a.tex#p&amp;q&quot;]\"" active))
+        (should (string-search "src=\"tex-site/exercises/exercises.js\" defer" active))
+        (should (string-search "href=\"tex-site/exercises/exercises.css\"" active))
+        (should-not (string-search "tex-site/exercises/" inactive))
+        (should-not (string-search "data-progress-ids" inactive))
+        (should (equal (gethash "id" (gethash "site" config)) "repository"))
+        (should (= (hash-table-count (gethash "modules" config)) 1))
+        (should (equal (gethash "documents" options) ["lesson-[12]?.tex"]))
+        (should (equal (gethash "empty" options) []))
+        (should (hash-table-p (gethash "other" options)))
+        (should (equal (gethash "text" options) "</script>"))
+        (should (zerop (hash-table-count (gethash "modules" (tex2html-test--page-config inactive)))))))
+    (dolist (options '("{}" "{\"documents\":[]}" "{\"documents\":[\"path/*.tex\"]}"))
+      (tex2html-test--write "config.json" (concat "{\"modules\":{\"exercises\":" options "}}"))
+      (let ((html (tex2html-test--page "ordinary.tex" "<div id=\"p\" class=\"problem\"></div>")))
+        (should-not (string-search "tex-site/exercises/" html))
+        (should-not (string-search "data-progress-ids" html))))))
+
+(ert-deftest tex2html-v1-site-hooks-and-exercise-overrides ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write
+     "config.json"
+     (concat "{\"site\":{\"id\":\"explicit\",\"title\":\"Ignored\","
+             "\"commentsScript\":\"<script>window.siteSnippet = true;</script>\"},"
+             "\"build\":{\"elisp\":[\"local.el\"]},"
+             "\"modules\":{\"exercises\":{\"documents\":[\"*\"],\"environments\":[\"lemma\"]}}}"))
+    (tex2html-test--write
+     "local.el"
+     (concat ";;; -*- lexical-binding: t; -*-\n"
+             "(add-hook 'tex2html-postprocess-html-functions\n"
+             "          (lambda (aux)\n"
+             "            (goto-char (point-min))\n"
+             "            (when (search-forward \"tex-site-config\" nil t) (error \"Assets injected early\"))\n"
+             "            (search-forward \"data-tex-number=\\\"2\\\"\")\n"
+             "            (insert \" data-progress-ids=\\\"[&quot;custom&quot;]\\\"\")\n"
+             "            (tex2html--insert-head (concat \"<!-- hook read \" aux \" -->\"))))\n"))
+    (let ((warnings nil)
+          (body (concat "<div id=\"a\" class=\"lemma\"><p><strong>Lemma 1</strong>.</p></div>"
+                        "<div id=\"b\" class=\"lemma\"></div>"
+                        "<div id=\"c\" class=\"exercise\"></div>"
+                        "<div class=\"lemma\">Unlabeled</div>")))
+      (cl-letf (((symbol-function 'message)
+                 (lambda (format &rest args) (push (apply #'format format args) warnings))))
+        (let* ((html (tex2html-test--page "n.tex" body "\\newlabel{a}{{2}{1}}\n"))
+               (config (tex2html-test--page-config html)))
+          (should (string-search "<!-- hook read n.aux -->" html))
+          (should (string-search "data-progress-ids=\"[&quot;custom&quot;]\"" html))
+          (should-not (string-search "n.tex#a" html))
+          (should (string-search "n.tex#b" html))
+          (should-not (string-search "n.tex#c" html))
+          (should (string-search "window.siteSnippet = true;" html))
+          (should (equal (gethash "id" (gethash "site" config)) "explicit"))
+          (should (seq-some (lambda (warning) (string-search "unlabeled lemma" warning)) warnings)))))
+    ;; Repeated conversions in one Emacs process must not retain site or module hooks.
+    (delete-file "config.json")
+    (let ((html (tex2html-test--page "no&config.tex" "<div id=\"a\" class=\"lemma\"></div>")))
+      (should-not (string-search "hook read" html))
+      (should-not (string-search "progress-ids" html))
+      (should (string-search "content=\"no&amp;config.tex\"" html))
+      (should (string-search "href=\"no%26config.pdf\"" html))
+      (should (equal (gethash "id" (gethash "site" (tex2html-test--page-config html))) "tex-site")))))
+
+(ert-deftest tex2html-v1-duplicate-progress-ids ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json" "{\"modules\":{\"exercises\":{\"documents\":[\"*\"]}}}")
+    (dolist (second '("<div id=\"a\" class=\"exercise\"></div>"
+                      "<div id=\"b\" class=\"exercise\" data-progress-ids=\"[&quot;n.tex#a&quot;]\"></div>"))
+      (let ((err (should-error
+                  (tex2html-test--page "n.tex" (concat "<div id=\"a\" class=\"problem\"></div>" second)))))
+        (should (string-search "Duplicate progress ID n.tex#a" (error-message-string err)))))))
+
+(ert-deftest tex2html-v1-module-without-required-document-list ()
+  (tex2html-test--in-content-root
+    (let ((tex2html-modules-directory (expand-file-name "modules")))
+      (make-directory "modules/generic" t)
+      (tex2html-test--write
+       "modules/generic/module.json"
+       "{\"name\":\"generic\",\"assets\":[\"generic.css\"],\"requiresDocuments\":false}")
+      (tex2html-test--write
+       "config.json"
+       "{\"site\":{\"title\":\" A small site! \"},\"modules\":{\"generic\":{}}}")
+      (let* ((html (tex2html-test--page "n.tex" ""))
+             (config (tex2html-test--page-config html)))
+        (should (string-search "href=\"tex-site/generic/generic.css\"" html))
+        (should (hash-table-p (gethash "generic" (gethash "modules" config))))
+        (should (equal (gethash "id" (gethash "site" config)) "a-small-site"))))))
+
+(ert-deftest tex2html-v1-link-check-report ()
+  (tex2html-test--in-content-root
+    (should (zerop (call-process "git" nil nil nil "init" "-q")))
+    (tex2html-test--write "n.tex"
+                         "\\externaldocument[x-]{sibling}\n\\ref{x-a} \\ref{missing}\n")
+    (tex2html-test--write "n.aux" "")
+    (tex2html-test--write "sibling.tex" "")
+    (tex2html-test--write "sibling.aux" "\\newlabel{a}{{{A1}}{1}{}{}{}}\n")
+    (should (zerop (call-process "git" nil nil nil "add" "n.tex" "sibling.tex")))
+    (should (= (tex2html-check-links) 1))
+    (let ((report (tex2html-test--read "link-check-report.md")))
+      (should (string-search "n.tex:2: dangling \\ref{missing}" report))
+      (should-not (string-search "x-a" report)))))
+
+(ert-deftest tex2html-v1-index-and-org-from-content-root ()
+  (tex2html-test--in-content-root
+    (should (zerop (call-process "git" nil nil nil "init" "-q")))
+    (tex2html-test--write "note.org" "#+TITLE: Local note\n\n* Section\nHello\n")
+    (should (zerop (call-process "git" nil nil nil "add" "note.org")))
+    (tex2html-convert-org-file "note.org")
+    (let ((html (tex2html-test--read "note.html")))
+      (should (string-search "Local note" html))
+      (should (string-search "href=\"tex.css\"" html))
+      (should (string-search "href=\"note.org\"" html)))
+    (tex2html-make-index)
+    (should (string-search "myTable" (tex2html-test--read "index.html")))
+    (should-not (file-exists-p "index.org"))
+    (tex2html-test--write "index.org" "#+TITLE: Local index\n\n[[tex-html:note]]\n")
+    (tex2html-test--write "config.json" "{\"build\":{\"elisp\":[\"site.el\"]}}")
+    (tex2html-test--write "site.el"
+                         (concat ";;; -*- lexical-binding: t; -*-\n"
+                                 "(setq tex2html-index-export-options '(:author \"Local author\"))\n"))
+    (tex2html-make-index)
+    (let ((html (tex2html-test--read "index.html")))
+      (should (string-search "Local index" html))
+      (should (string-search "Local author" html))
+      (should (string-search "href=\"note.html\">Local note</a>" html))
+      (should (string-search "href=\"tex.css\"" html)))
+    (should (string-search "\"source\":\"note.org\"" (tex2html-test--read "listing.json")))))
+
+(ert-deftest tex2html-v1-shell-escape-is-explicit ()
+  (tex2html-test--in-content-root
+    (let ((process-environment (copy-sequence process-environment))
+          (compile (expand-file-name "compile.sh" tex2html-engine-directory)))
+      (tex2html-test--write
+       "latexmk" "#!/bin/bash\nprintf '%s\\n' \"$@\" > latexmk-args\n")
+      (set-file-modes "latexmk" #o700)
+      (setenv "PATH" (concat default-directory path-separator (getenv "PATH")))
+      (dolist (value '(nil "false" "true" "\"true\""))
+        (when value
+          (tex2html-test--write "config.json" (concat "{\"latex\":{\"shellEscape\":" value "}}")))
+        (should (zerop (call-process compile nil nil nil "n.tex")))
+        (should (equal (tex2html-test--read "latexmk-args")
+                       (concat "-pdf\n-view=none\n-gg\n"
+                               (when (equal value "true") "-shell-escape\n")
+                               "n.tex\n")))))))
 
 (provide 'tex2html-test)
 ;;; tex2html-test.el ends here

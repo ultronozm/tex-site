@@ -1,24 +1,43 @@
 #!/bin/bash
+set -eo pipefail
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+mathjax_url=https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml-full.js
 
-file=$1
-converted_file="${file%.tex}.html"
-
-echo "Converting $file to html"
-echo "file: $file"
-echo "converted_file: $converted_file"
-
-if command -v pandoc &> /dev/null
-then
-    pandoc --standalone "$file" -o "$converted_file" --mathjax=https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js --citeproc --toc --wrap=none
-elif command -v docker &> /dev/null
-then
-    docker run --volume "`pwd`:`pwd`" --workdir "`pwd`" pandoc/core:3.1 --standalone "$file" -o "$converted_file" --mathjax --citeproc --toc --wrap=none
-    sudo chown runner:docker "$converted_file"
+if command -v pandoc >/dev/null; then
+    pandoc=(pandoc)
+elif command -v docker >/dev/null; then
+    pandoc=(docker run --rm -i --user "$(id -u):$(id -g)"
+            --volume "$PWD:$PWD" --workdir "$PWD" pandoc/core:3.12)
 else
     echo "Neither pandoc nor docker found" >&2
     exit 1
 fi
 
-emacs --batch "$converted_file" -l "$script_dir/tex2html.el" --eval "(progn (tex2html-add-style-to-html-head) (tex2html-postprocess-html-buffer) (tex2html-add-comment-script) (tex2html-add-tex-pdf-links))" -f save-buffer
+preprocess() {
+    # Pandoc drops \path; \texttt also needs TeX specials escaped.
+    perl -pe 's/\\path\{([^{}]*)\}/"\\texttt{".($1 =~ s{([_#%&\$])}{\\$1}gr)."}"/ge'
+}
+
+flags=(--wrap=none --from=latex "--mathjax=$mathjax_url")
+if [[ $1 == --fragment ]]; then
+    # Bibliography entries use the same Pandoc backend as the document.
+    preprocess | "${pandoc[@]}" "${flags[@]}" --to=html
+    exit
+fi
+
+file=$1
+converted_file=${2:-"${file%.tex}.html"}
+echo "Converting $file to HTML"
+
+# Publish the page only after Pandoc and all postprocessing hooks succeed.
+scratch=$(mktemp -d "$(dirname -- "$converted_file")/.tex2html.XXXXXX")
+pending="$scratch/page.html"
+trap 'rm -f -- "$pending"; rmdir -- "$scratch"' EXIT
+preprocess < "$file" |
+    "${pandoc[@]}" "${flags[@]}" --standalone --citeproc --toc > "$pending"
+
+emacs -Q --batch -l "$script_dir/tex2html.el" \
+    --eval '(tex2html-postprocess-file (pop command-line-args-left) (pop command-line-args-left))' \
+    "$pending" "$file"
+mv -f -- "$pending" "$converted_file"

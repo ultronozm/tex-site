@@ -27,7 +27,18 @@
 (require 'cl-lib)
 (require 'json)
 (require 'subr-x)
+(require 'seq)
 (require 'ox-html)
+(require 'sgml-mode)
+(require 'xml)
+
+(defconst tex2html-engine-directory
+  (file-name-directory (or load-file-name buffer-file-name))
+  "Directory containing the converter and its shell entry points.")
+
+(defconst tex2html-modules-directory
+  (expand-file-name "../modules" tex2html-engine-directory)
+  "Directory containing the engine's module manifests.")
 
 (defcustom tex2html-config-file "config.json"
   "JSON configuration file for the TeX notes site."
@@ -103,20 +114,61 @@ EXCLUDE-LIST may contain either `foo.tex' or `foo'."
   :type '(repeat string)
   :group 'tex2html)
 
-(defun label-number-hash-table (aux-file)
-  "Return a hash table of label numbers from the given aux-file."
+(defun tex2html--read-tex-group ()
+  "Read the balanced TeX brace group at point, leaving point after it.
+Return nil and leave point unchanged if there is no balanced group."
+  (when (eq (char-after) ?{)
+    (let ((beg (point))
+          (depth 1))
+      (forward-char)
+      (while (and (> depth 0) (not (eobp)))
+        (pcase (char-after)
+          (?{ (cl-incf depth))
+          (?} (cl-decf depth))
+          (?\\ (forward-char)))
+        (unless (eobp)
+          (forward-char)))
+      (if (zerop depth)
+          (buffer-substring-no-properties (1+ beg) (1- (point)))
+        (goto-char beg)
+        nil))))
+
+(defun tex2html--unwrap-tex-group (text)
+  "Strip complete outer brace groups from TEXT, leaving nested groups intact."
+  (with-temp-buffer
+    (insert text)
+    (goto-char (point-min))
+    (while (and (tex2html--read-tex-group) (eobp))
+      (delete-char -1)
+      (goto-char (point-min))
+      (delete-char 1))
+    (buffer-string)))
+
+(defun tex2html-label-number-hash-table (aux-file)
+  "Return a hash table mapping labels in AUX-FILE to their LaTeX numbers."
   (let ((hash (make-hash-table :test 'equal)))
-    (when (file-exists-p aux-file)
+    (when (file-readable-p aux-file)
       (with-temp-buffer
         (insert-file-contents aux-file)
         (goto-char (point-min))
-        (while (re-search-forward
-                "\\\\newlabel{\\([^}]+\\)}.*?{{\\([^}]+\\)}" nil t)
-          (let ((label (match-string 1))
-                (number (match-string 2)))
-            (puthash label number hash)))))
+        (while (re-search-forward "^[ \t]*\\\\newlabel[ \t]*" nil t)
+          (when-let* ((label (tex2html--read-tex-group))
+                      (data (progn
+                              (skip-chars-forward " \t")
+                              (tex2html--read-tex-group)))
+                      (number (with-temp-buffer
+                                (insert data)
+                                (goto-char (point-min))
+                                (tex2html--read-tex-group))))
+            (puthash label (tex2html--unwrap-tex-group number) hash)))))
     hash))
 
+(defalias 'label-number-hash-table #'tex2html-label-number-hash-table)
+
+(defun tex2html--label-number (labels label)
+  "Return LABEL's number in LABELS if it is nonempty."
+  (let ((number (gethash label labels)))
+    (and number (not (string-empty-p number)) number)))
 
 (defun tex2html-collect-external-documents-in-tex-buffer ()
   "Collect external documents referenced in current TeX buffer.
@@ -200,235 +252,470 @@ whatever its caption holds."
         (replace-match "</span></p>" t t)))))
 
 (defconst tex2html--display-regexp
-  "<span\\(?:[[:space:]]+id=\"[^\"]*\"\\)?[[:space:]]+class=\"math display\">"
-  "Opening tag of a display equation in pandoc's HTML.")
+  "<span\\b[^>]* class=\"math display\"[^>]*>"
+  "Opening tag of a display equation in Pandoc's HTML.")
 
-(defun tex2html--in-tex-comment-p (limit pos)
-  "Return non-nil when POS is in a TeX comment, looking back no further than LIMIT."
-  (let* ((start (max limit (save-excursion
-                             (goto-char pos)
-                             (line-beginning-position))))
-         (text (buffer-substring-no-properties start pos)))
-    (< (length (tex2html--strip-tex-comment text)) (length text))))
+(defun tex2html--html-attribute (name tag)
+  "Return the escaped value of the double-quoted HTML attribute NAME in TAG."
+  (save-match-data
+    (when (string-match (concat "[[:space:]]" name "=\"\\([^\"]*\\)\"") tag)
+      (match-string 1 tag))))
+
+(defun tex2html--display-rows (end outer rows-p)
+  "Read a display up to END, with optional OUTER environment.
+Split that environment at row separators when ROWS-P is non-nil.
+Each row is (TAGGED LABELS END), with label records (TEXT BEG END NESTED).
+TeX comments, macro arguments and nested environments can contain row
+separators that do not end the current display row."
+  (let ((depth 0) environments tagged labels rows)
+    (while (re-search-forward "\\\\\\([[:alpha:]@]+\\|[^\n]\\)\\|[%{}]" end t)
+      (let ((command (match-string 1))
+            (beg (match-beginning 0)))
+        (pcase (match-string 0)
+          ("%" (goto-char (min end (line-end-position))))
+          ("{" (cl-incf depth))
+          ("}" (cl-decf depth)))
+        (pcase command
+          ("]"
+           (when (and (zerop depth) (null environments))
+             (setq end beg)
+             (goto-char end)))
+          ((or "begin" "end" "label" "tag")
+           (skip-chars-forward " \t\n\r" end)
+           (when (and (equal command "tag") (eq (char-after) ?*))
+             (forward-char)
+             (skip-chars-forward " \t\n\r" end))
+           (when-let* ((value (tex2html--read-tex-group)))
+             (pcase command
+               ("begin" (push value environments))
+               ("end"
+                (when (and (null (cdr environments)) (equal value outer))
+                  (push (list tagged (nreverse labels) beg) rows)
+                  (setq tagged nil labels nil))
+                (pop environments))
+               ("label"
+                (push (list (xml-substitute-special value) beg (point)
+                            (or (> depth 0) (if outer (cdr environments) environments)))
+                      labels))
+               ("tag" (setq tagged t)))))
+          ("\\"
+           (when (and rows-p (zerop depth) (null (cdr environments))
+                      (equal (car environments) outer))
+             (push (list tagged (nreverse labels) beg) rows)
+             (setq tagged nil labels nil))))))
+    (nreverse (cons (list tagged (nreverse labels) end) rows))))
+
+(defun tex2html--label-display (beg end labels)
+  "Tag the display between BEG and END and return its LaTeX label names.
+LABELS maps labels to LaTeX numbers.  Edit from the end of the display
+so positions in earlier rows stay valid."
+  (goto-char beg)
+  (let* ((outer (when (looking-at "[[:space:]]*\\\\\\[[[:space:]]*\\\\begin{\\([^}]+\\)}")
+                  (match-string 1)))
+         (outer-aligned (and (equal outer "aligned") (match-beginning 1)))
+         (aligned-end
+          (and outer-aligned
+               (save-excursion
+                 (goto-char end)
+                 (when (re-search-backward
+                        "\\\\end{\\(aligned\\)}[[:space:]]*\\\\\\][[:space:]]*"
+                        beg t)
+                   (and (= (match-end 0) end)
+                        (copy-marker (match-beginning 1)))))))
+         (rows (tex2html--display-rows
+                end (if (and outer-aligned (not aligned-end)) nil outer)
+                (or aligned-end
+                    (member outer '("align" "align*" "alignat" "alignat*"
+                                    "flalign" "flalign*" "gather" "gather*")))))
+         needs-tags anchors)
+    (dolist (row (reverse rows))
+      (pcase-let ((`(,tagged ,records ,row-end) row))
+        (when (or tagged records)
+          (setq needs-tags t))
+        (when records
+          (let ((tag-at (unless tagged
+                          (copy-marker (if (nth 3 (car records))
+                                           row-end
+                                         (nth 2 (car records)))))))
+            (dolist (record (reverse (cdr records)))
+              ;; MathJax accepts only one label on a row.  HTML keeps every anchor.
+              (delete-region (nth 1 record) (nth 2 record)))
+            (when tag-at
+              (goto-char tag-at)
+              (set-marker tag-at nil)
+              (insert "\\tag{" (xml-escape-string
+                                 (or (tex2html--label-number labels (caar records)) "??")) "}")))
+          (setq anchors (append (mapcar #'car records) anchors)))))
+    ;; An actual nested aligned must stay nested.  Only a whole display
+    ;; made from aligned needs promotion when it carries row tags.
+    (when aligned-end
+      (when needs-tags
+        (goto-char aligned-end)
+        (delete-char (length "aligned"))
+        (insert "align")
+        (goto-char outer-aligned)
+        (delete-char (length "aligned"))
+        (insert "align"))
+      (set-marker aligned-end nil))
+    (delete-dups anchors)))
 
 (defun tex2html--label-displays (label-number-hash)
-  "Number and anchor the labeled display equations of the current buffer.
-LABEL-NUMBER-HASH maps labels to the numbers that LaTeX gave them.  Each
-\\label in a display is followed by a \\tag with its number (one per row,
-so that MathJax never sees two).  The first label of a display becomes
-the id of its span; further labels become empty anchors just before it.
-Labels in TeX comments are left alone."
+  "Number and anchor the labeled display equations in the current buffer.
+LABEL-NUMBER-HASH maps labels to numbers LaTeX assigned them."
   (goto-char (point-min))
   (while (re-search-forward tex2html--display-regexp nil t)
-    (let* ((span-beg (match-beginning 0))
-           (body-beg (match-end 0))
-           (body-end (copy-marker
-                      (or (save-excursion
-                            (and (search-forward "</span>" nil t)
-                                 (match-beginning 0)))
-                          (point-max))))
-           (tagged (save-excursion
-                     (goto-char body-beg)
-                     (re-search-forward "\\\\tag\\*?{" body-end t)))
-           last-tag labels)
-      (goto-char body-beg)
-      (while (re-search-forward "\\\\label{\\([^}]+\\)}" body-end t)
-        (let ((label (match-string 1))
-              (label-beg (match-beginning 0)))
-          (unless (tex2html--in-tex-comment-p body-beg label-beg)
-            (push label labels)
-            (unless (or tagged
-                        (and last-tag
-                             (not (save-excursion
-                                    (goto-char last-tag)
-                                    (re-search-forward "\\\\\\\\" label-beg t)))))
-              (insert (format "\\tag{%s}"
-                              (or (gethash label label-number-hash) "??")))
-              (setq last-tag (point))))))
-      (setq labels (nreverse labels))
-      (when labels
-        (goto-char span-beg)
-        (when (looking-at "<span\\([[:space:]]+\\)class=")
-          (replace-match (format "<span id=\"%s\" class=" (car labels)) t t))
-        (goto-char span-beg)
-        (dolist (label (cdr labels))
-          (insert (format "<span id=\"%s\"></span>" label))))
-      (goto-char body-end)
-      (set-marker body-end nil))))
+    (let* ((tag (match-string 0))
+           (span-beg (match-beginning 0))
+           (body-beg (point))
+           (body-end (search-forward "</span>" nil t)))
+      (when body-end
+        (let* ((end (copy-marker body-end))
+               (id (tex2html--html-attribute "id" tag))
+               (labels (tex2html--label-display body-beg (- body-end 7)
+                                                label-number-hash)))
+          (when (and labels (not id))
+            (goto-char (+ span-beg (length "<span")))
+            (insert " id=\"" (xml-escape-string (pop labels)) "\""))
+          (goto-char span-beg)
+          (dolist (label labels)
+            (let ((escaped (xml-escape-string label)))
+              (unless (equal id escaped)
+                (insert "<span id=\"" escaped "\"></span>"))))
+          (goto-char end)
+          (set-marker end nil))))))
 
-(defun tex2html--number-statements (label-number-hash)
-  "Give each labeled statement the number that LaTeX gave it.
-Pandoc numbers theorems on its own, flatly: it ignores \\numberwithin and
-the optional argument of \\newtheorem, so its headings can disagree with
-the references, which come from the aux file.  A statement without a
-label keeps pandoc's number."
+(defun tex2html--theorem-environments (tex-file)
+  "Return the known theorem environments and those declared in TEX-FILE."
+  (let ((names tex2html-theorem-names))
+    (dolist (line (and tex-file (file-readable-p tex-file)
+                       (tex2html--tex-file-lines tex-file)))
+      (when (string-match "\\\\newtheorem\\*?[ \t]*{\\([^}]+\\)}" line)
+        (push (match-string 1 line) names)))
+    (append names (tex2html-config-get '("boxed-environments")))))
+
+(defun tex2html--number-statements (labels &optional tex-file)
+  "Annotate labeled theorem divs and give their headings LaTeX's numbers.
+LABELS is the aux label table.  TEX-FILE can declare additional theorem
+environments.  Unlabeled headings keep Pandoc's numbering."
+  (let ((environments (tex2html--theorem-environments tex-file)))
+    (goto-char (point-min))
+    (while (re-search-forward "<div\\b[^>]*>" nil t)
+      (let* ((tag (match-string 0))
+             (id (tex2html--html-attribute "id" tag))
+             (classes (tex2html--html-attribute "class" tag))
+             (kind (cl-find-if (lambda (class) (member class environments))
+                               (split-string (or classes "")))))
+        (when (and id (not (string-empty-p id)) kind)
+          (let ((number (tex2html--label-number labels (xml-substitute-special id))))
+            (backward-char)
+            (unless (tex2html--html-attribute "data-tex-kind" tag)
+              (insert " data-tex-kind=\"" (xml-escape-string kind) "\""))
+            (when (and number (not (tex2html--html-attribute "data-tex-number" tag)))
+              (insert " data-tex-number=\"" (xml-escape-string number) "\""))
+            (forward-char)
+            (when (and number
+                       (looking-at "[[:space:]]*<p><strong>[^<]*? \\([0-9][0-9.]*\\)</strong>"))
+              (replace-match (xml-escape-string number) t t nil 1))))))))
+
+(defun tex2html--strip-tex-comments ()
+  "Remove TeX comments from the current buffer."
   (goto-char (point-min))
-  (while (re-search-forward
-          "<div id=\"\\([^\"]+\\)\" class=\"[^\"]+\">[[:space:]]*<p><strong>[^<0-9]*\\([0-9][0-9.]*\\)</strong>"
-          nil t)
-    (let ((number (gethash (match-string 1) label-number-hash)))
-      (when (and number
-                 (string-match-p "\\`[[:alnum:]]+\\(?:\\.[[:alnum:]]+\\)*\\'" number))
-        (replace-match number t t nil 2)))))
+  (while (re-search-forward "^.*%" nil t)
+    (let* ((beg (match-beginning 0))
+           (line (buffer-substring-no-properties beg (line-end-position)))
+           (text (tex2html--strip-tex-comment line)))
+      (delete-region (+ beg (length text)) (line-end-position))))
+  (goto-char (point-min)))
 
-(defun tex2html-postprocess-html-buffer (&optional auxfile external-auxfiles)
-  "Update an HTML buffer with MathJax created using pandoc from a LaTeX
-file."
-  (interactive)
-  (if (not auxfile)
-      (setq auxfile (concat (file-name-sans-extension (buffer-file-name)) ".aux")))
-  (let*
-      ((external-documents
-        (if external-auxfiles
-            (mapcar #'tex2html--external-document-from-auxfile external-auxfiles)
-          ;; open corresponding tex file and look for \externaldocument
-          (with-temp-buffer
-            (insert-file-contents (concat (file-name-sans-extension auxfile) ".tex"))
-            (tex2html-collect-external-documents-in-tex-buffer))))
-       (external-auxfiles
-        (mapcar (lambda (document) (plist-get document :aux))
-                external-documents))
-       (label-number-hash (label-number-hash-table auxfile))
-       ;; construct a list of pairs consisting of the html file
-       ;; associated to an external aux file and the hash table for
-       ;; that file
-       (external-label-number-hash-list
-        (mapcar
-         (lambda (document)
-           (let ((auxfile (plist-get document :aux)))
-             (list :prefix (plist-get document :prefix)
-                   :html (concat
-                          (file-name-sans-extension auxfile)
-                          ".html")
-                   :labels (label-number-hash-table auxfile))))
-         external-documents)))
+(defun tex2html--script-json (value)
+  "Encode VALUE as JSON safe to embed in an HTML script element."
+  (let ((json-encoding-pretty-print nil))
+    (replace-regexp-in-string "<" "\\u003c" (json-encode value) t t)))
+
+(defun tex2html-mathjax-macros (tex-file)
+  "Return the math macros of TEX-FILE's preamble as MathJax definitions.
+The value is an alist (NAME . DEFINITION), where DEFINITION is the
+body, or a vector [BODY N] or [BODY N DEFAULT] for macros with
+arguments, as in MathJax's tex.macros option.  It covers \\newcommand,
+\\renewcommand, \\providecommand, \\DeclareMathOperator and argument-free
+\\def; internal macros (\\thesection, names with @) are left out."
+  (when (file-exists-p tex-file)
+    (with-temp-buffer
+      (insert-file-contents tex-file)
+      (tex2html--strip-tex-comments)
+      (when (re-search-forward "\\\\begin[ \t\n]*{document}" nil t)
+        (delete-region (match-beginning 0) (point-max)))
+      (goto-char (point-min))
+      (let (macros)
+        (while (re-search-forward
+                (concat "\\\\\\(\\(?:re\\)?newcommand\\|providecommand\\|DeclareMathOperator\\|def\\)"
+                        "\\(\\*?\\)[ \t]*{?\\\\\\([A-Za-z]+\\)}?[ \t]*")
+                nil t)
+          (let* ((kind (match-string 1))
+                 (star (match-string 2))
+                 (name (match-string 3))
+                 (nargs (and (looking-at "\\[\\([0-9]\\)\\][ \t]*")
+                             (prog1 (string-to-number (match-string 1))
+                               (goto-char (match-end 0)))))
+                 (default (and nargs
+                               (looking-at "\\[\\([^]]*\\)\\][ \t]*")
+                               (prog1 (match-string 1)
+                                 (goto-char (match-end 0)))))
+                 (body (and (not (and (string= kind "def")
+                                      (not (eq (char-after) ?{))))
+                            (tex2html--read-tex-group))))
+            (when (and body
+                       (not (string-prefix-p "the" name))
+                       (not (string-match-p "@" body))
+                       (or (not (equal kind "providecommand"))
+                           (not (assoc name macros))))
+              (when (string= kind "DeclareMathOperator")
+                (setq body (format "\\operatorname%s{%s}" star body)))
+              (setf (alist-get name macros nil nil #'equal)
+                    (cond (default (vector body nargs default))
+                          (nargs (vector body nargs))
+                          (t body))))))
+        (nreverse macros)))))
+
+(defun tex2html-add-mathjax-macros (tex-file)
+  "Define TEX-FILE's preamble macros for MathJax in the HTML buffer.
+Pandoc expands them in the math it converts, but not in math it leaves
+alone or in fragments converted without the preamble."
+  (when-let* ((macros (tex2html-mathjax-macros tex-file)))
     (save-excursion
       (goto-char (point-min))
-      ;; Step 1: Handle \label{eqn:blah}
-      (tex2html--label-displays label-number-hash))
-    ;; Step 2: Handle links with data-reference-type="ref" or "eqref"
-    (goto-char (point-min))
-    ;; (while (search-forward "<a" nil t)
-    ;;   (when-let*
-    ;;     ((beg (match-beginning 0))
-    ;;      (end (save-excursion
-    ;;       (goto-char beg)
-    ;;       (sgml-skip-tag-forward 1)))
-    ;;      (parsed (libxml-parse-xml-region beg end))
-    ;;      (link (alist-get 'href parsed))
-    ;;      (ref-type (alist-get 'data-reference-type parsed))
-    ;;      (label (alist-get 'data-reference parsed)))
-    ;;   (let (tag-number external-html)
-    ;;     (unless (setq tag-number (gethash label label-number-hash))
-    ;;       (cl-loop
-    ;;        for (html-file . hash) in external-label-number-hash-list
-    ;;        for number = (gethash label hash)
-    ;;        when number
-    ;;        do (setq tag-number number
-    ;;           external-html html-file)))
-    ;;     (let ((new-content
-    ;;      (if (string= ref-type "ref")
-    ;;          (concat "" tag-number "")
-    ;;        (concat "\\((" tag-number ")\\)"))))
-    ;;       (replace-match new-content t t nil 4)
-    ;;       (if external-html
-    ;;     (replace-match (concat external-html link) t t nil 1))))))
+      (when (and (not (save-excursion (search-forward "window.MathJax" nil t)))
+                 (let ((case-fold-search t))
+                   (re-search-forward "<script\\b[^>]*mathjax[^>]*>" nil t)))
+        (goto-char (match-beginning 0))
+        (insert "<script>window.MathJax = {tex: {macros: "
+                (tex2html--script-json macros)
+                "}};</script>\n  ")))))
 
-    (while (search-forward-regexp "href=\"\\([^\"]+\\)\"[^>]+data-reference-type=\"\\(ref\\|eqref\\)\"[^>]+data-reference=\"\\([^\"]+\\)\"[^>]*>\\([^<]+\\)</a>" nil t)
-      (let* ((link (match-string 1))
-             (ref-type (match-string 2))
-             (label (match-string 3))
-             tag-number external-html
-             )
-        (unless (setq tag-number (gethash label label-number-hash))
-          (cl-loop
-           for document in external-label-number-hash-list
-           for prefix = (plist-get document :prefix)
-           for html-file = (plist-get document :html)
-           for hash = (plist-get document :labels)
-           for external-label = (if (and (not (string-empty-p prefix))
-                                         (string-prefix-p prefix label))
-                                    (substring label (length prefix))
-                                  label)
-           for number = (and (or (string-empty-p prefix)
-                                 (string-prefix-p prefix label))
-                             (gethash external-label hash))
-           when number
-           do (setq tag-number number
-                    external-html html-file)))
-        (let* ((display-number (or tag-number "??"))
-               (new-content
-                (if (string= ref-type "ref")
-                    (concat "" display-number "")
-                  (concat "\\((" display-number ")\\)"))))
-          (replace-match
-           new-content
-           ;; (if external-html
-           ;;     (concat "["
-           ;;          ;; take substring up to first underscore
-           ;;          (let ((name (file-name-sans-extension external-html)))
-           ;;      (substring name 0 (string-match "_" name)))
-           ;;          ", " new-content
-           ;;          "]")
-           ;;   new-content)
-           t t nil 4)
-          (if external-html
-              (replace-match (concat external-html link) t t nil 1)))))
-    ;; Step 3: put braces around mathop's followed by subscripts and superscripts
-    (goto-char (point-min))
-    (while (re-search-forward "\\\\mathop" nil t)
-      (when (save-match-data
-              (forward-sexp 1)
-              (when (looking-at "[_^]")
-                (insert "}")
-                t))
-        (replace-match "{\\\\mathop")))
+(defun tex2html--external-label-tables (documents)
+  "Add HTML paths and aux label tables to external DOCUMENTS."
+  (mapcar (lambda (document)
+            (let ((aux (plist-get document :aux)))
+              (append document
+                      (list :html (concat (file-name-sans-extension aux) ".html")
+                            :labels (tex2html-label-number-hash-table aux)))))
+          documents))
 
+(defun tex2html--fix-references (labels documents)
+  "Resolve references from LABELS and external DOCUMENTS."
+  (goto-char (point-min))
+  (while (re-search-forward
+          (concat "href=\"\\([^\"]+\\)\"[^>]+data-reference-type=\"\\(ref\\|eqref\\)\""
+                  "[^>]+data-reference=\"\\([^\"]+\\)\"[^>]*>\\([^<]+\\)</a>")
+          nil t)
+    (let* ((eqref (equal (match-string 2) "eqref"))
+           (label (xml-substitute-special (match-string 3)))
+           (number (tex2html--label-number labels label))
+           href)
+      (unless number
+        (cl-loop for document in documents
+                 for prefix = (plist-get document :prefix)
+                 when (string-prefix-p prefix label)
+                 do (let ((original (substring label (length prefix))))
+                      (when (setq number (tex2html--label-number
+                                          (plist-get document :labels) original))
+                        (setq href (concat (plist-get document :html) "#" original))
+                        (cl-return)))))
+      (let ((text (xml-escape-string (or number "??"))))
+        (replace-match (if eqref (concat "(" text ")") text) t t nil 4))
+      (when href
+        (replace-match (xml-escape-string href) t t nil 1))))
+  (goto-char (point-min))
+  (let ((stems (mapcar (lambda (doc)
+                         (file-name-sans-extension (plist-get doc :aux)))
+                       documents)))
+    (when stems
+      (while (re-search-forward (concat "href=\"\\(" (regexp-opt stems)
+                                        "\\)\\.pdf\"") nil t)
+        (replace-match "href=\"\\1.html\"" t)))))
 
-    ;; Step 4: add section numbering
+(defun tex2html--number-sections (labels)
+  "Number section headings with LABELS and copy their text into the TOC."
+  (let ((headings (make-hash-table :test 'equal)))
     (goto-char (point-min))
-    (while (re-search-forward "<h[1-9][[:space:]]id=\"\\([^\"]+\\)\">" nil t)
-      (let ((contents (match-string 0))
-            (label (match-string 1)))
-        (when-let* ((number (gethash label label-number-hash)))
-          (replace-match (concat contents "§" number ". ") t t nil 0))))
+    (while (re-search-forward "<h[1-6]\\b[^>]*>\\(\\(?:.\\|\n\\)*?\\)</h[1-6]>" nil t)
+      (let* ((tag (buffer-substring-no-properties (match-beginning 0) (match-beginning 1)))
+             (id (tex2html--html-attribute "id" tag)))
+        (when id
+          (let* ((number (tex2html--label-number labels (xml-substitute-special id)))
+                 (heading (concat (when number (concat "§" (xml-escape-string number) ". "))
+                                  (match-string 1))))
+            (when number
+              (replace-match heading t t nil 1))
+            (puthash id heading headings)))))
+    (goto-char (point-min))
+    (while (re-search-forward
+            "<a href=\"#\\([^\"]+\\)\"[[:space:]]+id=\"toc-[^\"]*\">\\(\\(?:.\\|\n\\)*?\\)</a>"
+            nil t)
+      (when-let* ((heading (gethash (match-string 1) headings)))
+        ;; Keep inline formatting, but a TOC link cannot contain other links.
+        (replace-match (replace-regexp-in-string "</?a\\b[^>]*>" "" heading)
+                       t t nil 2)))))
 
-    ;; Step 5: bibliography links
-    (goto-char (point-min))
-    (while (search-forward-regexp "<\\(span\\)[[:space:]]+class=\"citation\"[[:space:]]+data-cites=\"\\([^\"]+\\)\">([^<]*)</\\(span\\)>" nil t)
-      ;; data-cites holds all the keys of \cite{a,b}, separated by spaces
-      (let ((label (save-match-data (car (split-string (match-string 2))))))
-        (replace-match "a" t t nil 3)
-        (replace-match (format "a href=\"#ref-%s\"" label) t t nil 1)))
+(defun tex2html--bibitems (tex-file)
+  "Return (KEY LABEL BODY) records for TEX-FILE's thebibliography."
+  (when (file-readable-p tex-file)
+    (with-temp-buffer
+      (insert-file-contents tex-file)
+      (tex2html--strip-tex-comments)
+      (when (re-search-forward "\\\\begin[ \t\n]*{thebibliography}" nil t)
+        (let ((end (save-excursion
+                     (when (re-search-forward "\\\\end[ \t\n]*{thebibliography}" nil t)
+                       (match-beginning 0))))
+              (item-re "\\\\bibitem[ \t\n]*\\(?:\\[\\([^]]*\\)\\][ \t\n]*\\)?{\\([^}]+\\)}")
+              (n 0) items)
+          (while (and end (re-search-forward item-re end t))
+            (let* ((key (string-trim (match-string 2)))
+                   (label (or (match-string 1) (number-to-string (cl-incf n))))
+                   (body (buffer-substring-no-properties
+                          (point) (save-excursion
+                                    (if (re-search-forward item-re end t)
+                                        (match-beginning 0)
+                                      end)))))
+              (push (list key (tex2html-detex label) (string-trim body)) items)))
+          (nreverse items))))))
 
-    ;; Step 6: replace \begin{aligned} ... \end{aligned} with \begin{align} ... \end{align}
-    (goto-char (point-min))
-    (while (search-forward-regexp "\\\\begin{aligned}" nil t)
-      (replace-match "\\begin{align}" t t nil 0))
-    (goto-char (point-min))
-    (while (search-forward-regexp "\\\\end{aligned}" nil t)
-      (replace-match "\\end{align}" t t nil 0))
+(defun tex2html--render-bib-entry (body)
+  "Convert bibliography entry BODY from LaTeX to HTML."
+  (with-temp-buffer
+    (insert body)
+    (if (equal 0 (call-process-region
+                  (point-min) (point-max)
+                  (expand-file-name "convert.sh" tex2html-engine-directory)
+                  t '(t nil) nil "--fragment"))
+        (string-trim (buffer-string))
+      (message "Warning: Pandoc could not convert bibliography entry: %s" body)
+      (xml-escape-string (tex2html-detex body)))))
 
-    ;; Step 7: adjust hyperlinks *.pdf -> *.html, where * is anything
-    ;; that appears as *.aux inside external-auxfiles
-    (goto-char (point-min))
-    (let* ((auxfiles-base (mapcar 'file-name-sans-extension external-auxfiles)))
-      (when auxfiles-base
-        (let ((auxfiles-regexp (regexp-opt auxfiles-base)))
-          ;; search for a href="blah.pdf" where blah is in auxfiles-base
-          (while (re-search-forward (concat "href=\"\\(" auxfiles-regexp "\\.pdf\\)\"") nil t)
-            (let* ((pdf-file (match-string 1))
-                   (html-file (concat (file-name-sans-extension pdf-file) ".html")))
-              (replace-match html-file t t nil 1))))))
+(defun tex2html--insert-bib-entry (item)
+  "Insert HTML for the bibliography ITEM (KEY LABEL BODY)."
+  (cl-destructuring-bind (key label body) item
+    (let ((html (tex2html--render-bib-entry body))
+          (caption (concat "<span class=\"bib-label\">["
+                           (xml-escape-string label) "]</span> ")))
+      (insert "<div class=\"bib-entry\" id=\"ref-" (xml-escape-string key) "\">\n")
+      (if (string-prefix-p "<p>" html)
+          (insert "<p>" caption (substring html 3))
+        (insert "<p>" caption "</p>\n" html))
+      (insert "\n</div>\n"))))
 
-    ;; Step 8: make proof environments toggleable
+(defun tex2html--fix-citations (items)
+  "Link citeproc placeholders for thebibliography ITEMS to their entries."
+  (goto-char (point-min))
+  (while (re-search-forward
+          "<span class=\"citation\" data-cites=\"\\([^\"]+\\)\">" nil t)
+    (let* ((beg (match-beginning 0))
+           (content (point))
+           (keys (split-string (match-string 1)))
+           (end (copy-marker (save-excursion
+                               (goto-char beg)
+                               (sgml-skip-tag-forward 1)
+                               (- (point) (length "</span>")))))
+           linked)
+      (while (re-search-forward "<strong>\\([^<]+\\)[?]</strong>" end t)
+        (let* ((key (match-string 1))
+               (label (cadr (assoc (xml-substitute-special key) items))))
+          (when label
+            (replace-match (format "<a href=\"#ref-%s\">%s</a>"
+                                   key (xml-escape-string label))
+                           t t)
+            (setq linked t))))
+      (when (and linked (eq (char-after content) ?\() (eq (char-before end) ?\)))
+        (goto-char end)
+        (delete-char -1)
+        (insert "]")
+        (goto-char content)
+        (delete-char 1)
+        (insert "["))
+      (goto-char end)
+      (unless linked
+        ;; Keep the traditional link for plain citations handled by citeproc.
+        (when (and (eq (char-after content) ?\() (eq (char-before end) ?\))
+                   (not (string-search "<" (buffer-substring-no-properties content end))))
+          (delete-region end (+ end (length "</span>")))
+          (insert "</a>")
+          (delete-region beg content)
+          (goto-char beg)
+          (insert "<a href=\"#ref-" (car keys) "\">")))
+      (goto-char end)
+      (set-marker end nil))))
+
+(defun tex2html--fix-bibliography (tex-file)
+  "Restore Pandoc's thebibliography entries from TEX-FILE and link citations."
+  (let ((items (tex2html--bibitems tex-file)))
+    (goto-char (point-min))
+    (if (and items (re-search-forward "<div class=\"thebibliography\">" nil t))
+        (let ((beg (match-beginning 0)))
+          (goto-char beg)
+          (sgml-skip-tag-forward 1)
+          (delete-region beg (point))
+          (insert "<h1 class=\"unnumbered\" id=\"references\">References</h1>\n"
+                  "<div class=\"thebibliography\">\n")
+          (mapc #'tex2html--insert-bib-entry items)
+          (insert "</div>"))
+      (setq items nil))
+    (tex2html--fix-citations items)))
+
+(defun tex2html--fix-math ()
+  "Brace compound accent and operator arguments in Pandoc's math spans."
+  (goto-char (point-min))
+  (while (re-search-forward "<span\\b[^>]* class=\"math \\(?:inline\\|display\\)\"[^>]*>" nil t)
+    (when-let* ((end (save-excursion
+                       (when (search-forward "</span>" nil t)
+                         (copy-marker (match-beginning 0))))))
+      (save-excursion
+        (while (re-search-forward "\\\\mathop[[:space:]]*{" end t)
+          (let ((beg (match-beginning 0)))
+            (backward-char)
+            (when (and (tex2html--read-tex-group) (looking-at "[_^]"))
+              (insert "}")
+              (save-excursion (goto-char beg) (insert "{"))))))
+      (while (re-search-forward
+              (concat "\\\\\\(bar\\|hat\\|tilde\\|widetilde\\|widehat\\|overline"
+                      "\\|underline\\|vec\\|dot\\|ddot\\|check\\|breve\\)"
+                      "[[:space:]]*\\(\\\\\\(?:math[a-z]+\\|operatorname\\*?\\|boldsymbol\\)\\){")
+              end t)
+        (let ((argument (match-beginning 2)))
+          (backward-char)
+          (when (tex2html--read-tex-group)
+            (insert "}")
+            (save-excursion (goto-char argument) (insert "{")))))
+      (goto-char end)
+      (set-marker end nil))))
+
+(defvar tex2html-postprocess-html-functions nil
+  "Functions run in the HTML buffer after core postprocessing.
+Each function receives the note's aux file as its sole argument.")
+
+(defun tex2html-postprocess-html-buffer (&optional auxfile external-auxfiles tex-file)
+  "Update Pandoc HTML for TEX-FILE using AUXFILE, then run the postprocess hook.
+TEX-FILE defaults to the sibling of AUXFILE.  EXTERNAL-AUXFILES can
+override the source's external documents for callers without xr prefixes."
+  (setq auxfile (or auxfile (concat (file-name-sans-extension (buffer-file-name)) ".aux"))
+        tex-file (or tex-file (concat (file-name-sans-extension auxfile) ".tex")))
+  (let ((labels (tex2html-label-number-hash-table auxfile))
+        (documents (tex2html--external-label-tables
+                    (if external-auxfiles
+                        (mapcar #'tex2html--external-document-from-auxfile external-auxfiles)
+                      (when (file-readable-p tex-file)
+                        (with-temp-buffer
+                          (insert-file-contents tex-file)
+                          (tex2html-collect-external-documents-in-tex-buffer)))))))
+    (tex2html-add-mathjax-macros tex-file)
+    (tex2html--fix-bibliography tex-file)
+    (tex2html--label-displays labels)
+    (tex2html--fix-references labels documents)
+    (tex2html--fix-math)
+    (tex2html--number-sections labels)
     (tex2html-postprocess-make-proof-links-toggleable)
-
-    ;; Step 9: fix theorem numbering (pandoc's counters are flat).  This
-    ;; was once disabled because of https://github.com/jgm/pandoc/issues/8872,
-    ;; which was closed in November 2023.
+    (tex2html--number-statements labels tex-file)
     (goto-char (point-min))
-    (tex2html--number-statements label-number-hash)))
+    (run-hook-with-args 'tex2html-postprocess-html-functions auxfile)))
 
 (defcustom giscus-comment-script
   ""
@@ -477,25 +764,26 @@ if (toggleAll) toggleAll.addEventListener(\"click\", function(e) {
     (when (and script (not (string-empty-p script)))
       (goto-char (point-min))
       (when (re-search-forward "</body>" nil t)
-        (replace-match (concat script "\n</body>"))))))
+        (replace-match (concat script "\n</body>") t t)))))
 
-(require 'sgml-mode)
-(require 'dom)
-
-;; make the html{} under <html> <head> <style> the following:
-;; line-height: 1.5;
-;; font-family: Georgia, serif;
-;; font-size: 20px;
-;; color: #1a1a1a;
-;; background-color: #fdfdfd;
 (defun tex2html-add-style-to-html-head ()
-  "Add style to HTML buffer."
+  "Link the site's root stylesheet from the HTML buffer."
   (interactive)
-  (goto-char (point-min))
-  (when (re-search-forward "<style\\(?:[[:space:]][^>]*\\)?>" nil t)
-    (beginning-of-line)
-    (insert "  <link rel=\"stylesheet\" href=\"tex.css\">
-")))
+  (let ((link "<link rel=\"stylesheet\" href=\"tex.css\">\n"))
+    (goto-char (point-min))
+    (if (re-search-forward "<style\\b" nil t)
+        (progn
+          (goto-char (match-beginning 0))
+          (insert link))
+      (tex2html--insert-head link))))
+
+(defun tex2html--insert-head (&rest markup)
+  "Insert MARKUP at the end of the current HTML document's head."
+  (save-excursion
+    (goto-char (point-min))
+    (when (search-forward "</head>" nil t)
+      (goto-char (match-beginning 0))
+      (apply #'insert markup))))
 
 (defun tex2html-add-tex-pdf-links (&optional file-name)
   (interactive)
@@ -513,7 +801,8 @@ if (toggleAll) toggleAll.addEventListener(\"click\", function(e) {
             (if (and repo (not (string-empty-p repo)))
                 (format
                  "      <a href=\"https://github.com/%s/commits/%s/%s.tex\" class=\"my-link\">history</a>\n"
-                 repo branch base-filename)
+                 (xml-escape-string repo) (xml-escape-string branch)
+                 (url-hexify-string base-filename))
               "")))
       (insert
        (format "
@@ -527,9 +816,9 @@ if (toggleAll) toggleAll.addEventListener(\"click\", function(e) {
                (czm/format-git-time-string
                 (shell-command-to-string
                  (concat "git log -1 --format=%aI -- "
-                         (concat base-filename ".tex"))))
-               base-filename
-               base-filename
+                         (shell-quote-argument (concat base-filename ".tex")))))
+               (url-hexify-string base-filename)
+               (url-hexify-string base-filename)
                history-link)))
     (goto-char style-beg)
       (insert "
@@ -571,7 +860,8 @@ if (toggleAll) toggleAll.addEventListener(\"click\", function(e) {
             (if (and repo (not (string-empty-p repo)))
                 (format
                  "      <a href=\"https://github.com/%s/commits/%s/%s.org\" class=\"my-link\">history</a>\n"
-                 repo branch base-filename)
+                 (xml-escape-string repo) (xml-escape-string branch)
+                 (url-hexify-string base-filename))
               "")))
       (insert
        (format "
@@ -584,8 +874,8 @@ if (toggleAll) toggleAll.addEventListener(\"click\", function(e) {
                (czm/format-git-time-string
                 (shell-command-to-string
                  (concat "git log -1 --format=%aI -- "
-                         (concat base-filename ".org"))))
-               base-filename
+                         (shell-quote-argument (concat base-filename ".org")))))
+               (url-hexify-string base-filename)
                history-link)))
     (goto-char style-beg)
     (insert "
@@ -601,79 +891,138 @@ if (toggleAll) toggleAll.addEventListener(\"click\", function(e) {
       }
 ")))
 
+(defvar tex2html-active-modules nil
+  "Hash table of active module options during postprocessing.")
+
+(defvar tex2html-source-file nil
+  "TeX source basename during file postprocessing.")
+
+(defun tex2html--read-json-object (file)
+  "Read FILE while preserving JSON object and array types."
+  (when (file-readable-p file)
+    (with-temp-buffer
+      (insert-file-contents file)
+      (json-parse-buffer :null-object nil :false-object :json-false))))
+
+(defun tex2html--module-active-p (manifest options source)
+  "Whether MANIFEST and its OPTIONS enable the module for SOURCE."
+  (let ((documents (gethash "documents" options 'absent))
+        (case-fold-search nil))
+    (if (eq documents 'absent)
+        (not (eq (gethash "requiresDocuments" manifest) t))
+      (and (vectorp documents)
+           (seq-some (lambda (pattern)
+                       (string-match-p (wildcard-to-regexp pattern) source))
+                     documents)))))
+
+(defun tex2html--module-manifests (config source)
+  "Return manifests for SOURCE and record their active options from CONFIG."
+  (let ((modules (gethash "modules" config)) manifests)
+    (when (hash-table-p modules)
+      (dolist (name (sort (hash-table-keys modules) #'string<))
+        (let* ((options (gethash name modules))
+               (file (expand-file-name (concat name "/module.json")
+                                       tex2html-modules-directory))
+               (manifest (tex2html--read-json-object file)))
+          (when (and manifest (hash-table-p options)
+                     (tex2html--module-active-p manifest options source))
+            (puthash name options tex2html-active-modules)
+            (push (cons name manifest) manifests)))))
+    (nreverse manifests)))
+
+(defun tex2html--load-site-elisp ()
+  "Load site extensions listed in build.elisp from the content root."
+  (dolist (file (tex2html-config-get '("build" "elisp")))
+    (load (expand-file-name file) nil t t)))
+
+(defun tex2html--load-module-hooks (manifests)
+  "Load active module elisp from MANIFESTS and return its hook functions."
+  (let (tex2html-postprocess-html-functions)
+    (dolist (module manifests)
+      (when-let* ((file (gethash "elisp" (cdr module))))
+        (load (expand-file-name (concat (car module) "/" file)
+                                tex2html-modules-directory)
+              nil t t)))
+    tex2html-postprocess-html-functions))
+
+(defun tex2html--site-id (config)
+  "Return the storage namespace for CONFIG."
+  (let ((site (gethash "site" config)))
+    (cl-labels ((nonempty (value)
+                  (and (stringp value) (not (string-empty-p value)) value)))
+      (or (when (hash-table-p site)
+            (or (nonempty (gethash "id" site))
+                (when-let* ((repo (nonempty (gethash "githubRepository" site))))
+                  (nonempty (file-name-nondirectory (directory-file-name repo))))
+                (when-let* ((title (nonempty (gethash "title" site))))
+                  (nonempty
+                   (string-trim (replace-regexp-in-string "[^a-z0-9]+" "-" (downcase title))
+                                "-" "-")))))
+          "tex-site"))))
+
+(defun tex2html--inject-module-assets (config manifests)
+  "Publish page configuration and inject assets for active MANIFESTS."
+  (tex2html--insert-head
+   "<script type=\"application/json\" id=\"tex-site-config\">"
+   (tex2html--script-json
+    (list (cons "site" (list (cons "id" (tex2html--site-id config))))
+          (cons "modules" tex2html-active-modules)))
+   "</script>\n")
+  (dolist (module manifests)
+    (seq-doseq (asset (gethash "assets" (cdr module)))
+      (let ((url (xml-escape-string (concat "tex-site/" (car module) "/" asset))))
+        (pcase (file-name-extension asset)
+          ("css" (tex2html--insert-head "<link rel=\"stylesheet\" href=\"" url "\">\n"))
+          ("js" (tex2html--insert-head "<script src=\"" url "\" defer></script>\n")))))))
+
+(defun tex2html-postprocess-file (html-file tex-file)
+  "Postprocess standalone Pandoc HTML-FILE for TEX-FILE in the content root.
+Run core steps, site and module hooks, and then inject active assets."
+  (let* ((tex2html-source-file (file-name-nondirectory tex-file))
+         (tex2html-active-modules (make-hash-table :test 'equal))
+         (config (or (tex2html--read-json-object tex2html-config-file)
+                     (make-hash-table :test 'equal)))
+         (manifests (tex2html--module-manifests config tex2html-source-file))
+         (module-hooks (tex2html--load-module-hooks manifests))
+         (tex2html-postprocess-html-functions tex2html-postprocess-html-functions)
+         (aux-file (concat (file-name-sans-extension tex-file) ".aux")))
+    (tex2html--load-site-elisp)
+    (with-temp-buffer
+      (insert-file-contents html-file)
+      (tex2html-add-style-to-html-head)
+      (tex2html--insert-head "<meta name=\"tex-site:source\" content=\""
+                             (xml-escape-string tex2html-source-file) "\">\n")
+      (tex2html-add-comment-script)
+      (tex2html-add-tex-pdf-links tex-file)
+      (let ((tex2html-postprocess-html-functions
+             (append tex2html-postprocess-html-functions module-hooks)))
+        (tex2html-postprocess-html-buffer aux-file nil tex-file))
+      (tex2html--inject-module-assets config manifests)
+      (write-region nil nil html-file nil 'silent))))
+
 (defun tex2html-convert-file (&optional filename out-dir out-filename)
-  "Converts a LaTeX file to HTML using pandoc and applies postprocessing.
-If no FILENAME is provided, uses the current buffer's file name. 
-The output directory and output filename can be optionally specified."
+  "Convert LaTeX FILENAME, defaulting to the current buffer, into HTML.
+OUT-DIR and OUT-FILENAME override the default HTML file location."
   (interactive)
-  ;; if no filename is provided, try to use current buffer's
-  (unless filename
-    (setq filename (or (buffer-file-name (buffer-base-buffer))
-                       (buffer-file-name))))
-  ;; if still no filename, error out
-  (unless filename
-    (error "No LaTeX file specified and current buffer does not seem to be associated with a file"))
-  ;; check if filename is a .tex file
-  (unless (string= (file-name-extension filename) "tex")
-    (error "File is not a LaTeX (.tex) file"))
-  ;; check .aux file
-  (let* ((basename (file-name-sans-extension filename))
-         (auxfile (concat basename ".aux"))
-         (external-auxfiles
-          (with-temp-buffer
-            (insert-file-contents filename)
-            (tex2html-collect-external-auxfiles-in-tex-buffer))
-          ))
-    (unless (file-exists-p auxfile)
+  (setq filename (or filename (buffer-file-name (buffer-base-buffer))
+                     (buffer-file-name) (user-error "No LaTeX file specified")))
+  (unless (equal (file-name-extension filename) "tex")
+    (user-error "File is not a LaTeX (.tex) file"))
+  (let* ((source (expand-file-name filename))
+         (aux (concat (file-name-sans-extension source) ".aux"))
+         (output (expand-file-name (or out-filename (concat (file-name-base source) ".html"))
+                                   (or out-dir (file-name-directory source))))
+         (default-directory (file-name-directory source)))
+    (unless (file-exists-p aux)
       (error "Associated .aux file does not exist"))
-    (let ((tex-mod-time (nth 5 (file-attributes filename)))
-          (aux-mod-time (nth 5 (file-attributes auxfile))))
-      (if (and aux-mod-time (time-less-p aux-mod-time tex-mod-time))
-          (message "Warning: .aux file is older than .tex file.")))
-    ;; define output dir and filename
-    (unless out-dir
-      (setq out-dir (file-name-directory filename)))
-    (unless out-filename
-      (setq out-filename (concat (file-name-base filename) ".html")))
-    (let* ((output-file (expand-file-name out-filename out-dir))
-           (pandoc-status
-            (call-process "pandoc" nil "*pandoc output*" t
-                          "--standalone" filename "-o"
-                          output-file "--mathjax" "--citeproc" "--toc"
-                          ;; wrapping would split TeX comments inside math
-                          "--wrap=none")))
-      ;; call pandoc
-      (unless (equal 0 pandoc-status)
-        (error (format "pandoc failed with exit status %d" pandoc-status)))
-      ;; open html file in a buffer
-      (let (
-            ;; ((inhibit-file-io t))
-            ;; (revert-without-query (list (expand-file-name output-file)))
-            ;; (global-auto-revert-mode 0)
-            ;; (auto-revert-mode 0)
-            )
-        (with-temp-buffer
-          ;; read contents of html file into buffer
-          (insert-file-contents output-file)
-          (tex2html-add-style-to-html-head)
-          (tex2html-postprocess-html-buffer auxfile external-auxfiles)
-          (tex2html-add-tex-pdf-links output-file)
-          (write-file output-file)
-          )
-        ;; (or
-        ;;  (when-let ((buffer (get-file-buffer output-file)))
-        ;;    (set-buffer buffer)
-        ;;    ;;  check if file exists, and if so, revert
-        ;;    (when (file-exists-p output-file)
-        ;;      (revert-buffer t t)))
-        ;;  (find-file output-file))
-        ;; (tex2html-postprocess-html-buffer auxfile external-auxfiles)
-        ;; (write-file output-file)
-        )
-      ;; (let ( )
-      ;;   (revert-buffer t t) ;; run tex2html-postprocess-html-buffer function
-      ;;   (tex2html-postprocess-html-buffer auxfile) ;; save changes (save-buffer))
-      )))
+    (when (file-newer-than-file-p source aux)
+      (message "Warning: .aux file is older than .tex file"))
+    (let ((status (call-process (expand-file-name "convert.sh" tex2html-engine-directory)
+                                nil "*tex2html output*" t
+                                (file-name-nondirectory source) output)))
+      (unless (equal 0 status)
+        (error "Conversion failed (%s), see *tex2html output*" status)))
+    output))
 
 (defun tex2html-convert-org-file (&optional filename out-dir out-filename)
   "Export an Org note FILENAME to HTML and apply site postprocessing."
@@ -689,16 +1038,18 @@ The output directory and output filename can be optionally specified."
     (setq out-dir (file-name-directory filename)))
   (unless out-filename
     (setq out-filename (concat (file-name-base filename) ".html")))
-  (let ((output-file (expand-file-name out-filename out-dir))
-        (org-html-validation-link nil))
-    (with-current-buffer (find-file-noselect filename)
+  (let* ((source (expand-file-name filename))
+         (output-file (expand-file-name out-filename out-dir))
+         (default-directory (file-name-directory source))
+         (org-html-validation-link nil))
+    (with-current-buffer (find-file-noselect source)
       (org-export-to-file 'html output-file nil nil nil nil nil))
     (with-temp-buffer
       (insert-file-contents output-file)
       (tex2html-add-style-to-html-head)
       (tex2html-add-comment-script)
-      (tex2html-add-org-links output-file)
-      (write-file output-file))))
+      (tex2html-add-org-links source)
+      (write-region nil nil output-file nil 'silent))))
 
 (defun tex2html-process-directory (&optional directory)
   "Converts and processes tex files in DIRECTORY.
@@ -749,31 +1100,15 @@ file to .html and apply postprocessing."
                                    (nth 5 (file-attributes htmlfile))))))
              files)))
       (dolist (file files-with-old-pdf)
-        (let* ((cmd-string
-                (mapconcat
-                 #'identity
-                 `("latexmk" "-shell-escape" "-view=none" "-pdf" ,file)
-                 " "))
-               (latexmk-status
-                (progn
-                  (message "Compiling %s: %s" file cmd-string)
-                  (call-process
-                   "latexmk" nil
-                   "*latexmk output*" t
-                   "-shell-escape"
-                   "-view=none"
-                   "-pdf" file))))
-          (unless (equal 0 latexmk-status)
-            (error (format "latexmk failed with exit status %d"
-                           latexmk-status)))))
+        (let ((status (call-process (expand-file-name "compile.sh" tex2html-engine-directory)
+                                    nil "*latexmk output*" t file)))
+          (unless (equal 0 status)
+            (error "latexmk failed (%s), see *latexmk output*" status))))
       (dolist (file files-with-old-html)
         (message "Converting %s to html: " file)
         (tex2html-convert-file file))
       (message "Done processing %d files" (length files)))))
 
-
-(require 'json)
-(require 'seq)
 
 (defun czm/format-git-time-string (str)
   (if (< (length str) 19)
@@ -868,7 +1203,7 @@ available."
     (dolist (label (tex2html--source-labels tex-file))
       (puthash label t labels))
     (when (file-exists-p aux-file)
-      (dolist (label (tex2html--hash-keys (label-number-hash-table aux-file)))
+      (dolist (label (tex2html--hash-keys (tex2html-label-number-hash-table aux-file)))
         (puthash label t labels)))
     labels))
 
@@ -1024,12 +1359,30 @@ The check is warning-only; it returns the number of issues found."
     (with-temp-file data-file
       (insert (json-encode (vconcat data-list))))))
 
+(defvar tex2html-index-export-options nil
+  "Additional Org HTML export options for the site index.")
+
 (defun tex2html-make-index ()
+  "Write listing.json and export index.html in the content directory."
   (interactive)
   (populate-listing-json)
-  (find-file "index.org")
-  (setq org-html-validation-link nil)
-  (org-html-export-to-html))
+  (let ((tex2html-postprocess-html-functions tex2html-postprocess-html-functions)
+        (tex2html-index-export-options tex2html-index-export-options)
+        (org-html-validation-link nil)
+        (template (if (file-readable-p "index.org")
+                      "index.org"
+                    (expand-file-name "index.org" tex2html-engine-directory))))
+    (tex2html--load-site-elisp)
+    (with-temp-buffer
+      (insert-file-contents template)
+      (setq buffer-file-name (expand-file-name "index.org"))
+      (org-mode)
+      (org-export-to-file 'html "index.html" nil nil nil nil
+                          tex2html-index-export-options))
+    (with-temp-buffer
+      (insert-file-contents "index.html")
+      (tex2html-add-style-to-html-head)
+      (write-region nil nil "index.html" nil 'silent))))
 
 (require 'org)
 (org-link-set-parameters

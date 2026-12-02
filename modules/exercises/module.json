@@ -1,0 +1,7 @@
+{
+  "name": "exercises",
+  "description": "Track completion and notes on labeled exercises.",
+  "assets": ["exercises.css", "exercises.js"],
+  "elisp": "exercises.el",
+  "requiresDocuments": true
+}
