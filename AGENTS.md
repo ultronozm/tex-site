@@ -7,14 +7,14 @@
 - `action.yml` is the composite Action. `templates/` contains the starter
   files that `tex-site init` copies into a child repository.
 - `engine/` contains the TeX and Org converters, index, stylesheet, and
-  link checks. Browser modules and their manifests are under `modules/`.
+  link checks.  Browser modules and their manifests are under `modules/`.
 - `example/` is the sample child. `tests/ert/` covers the converter,
   `tests/fixtures/basic/` covers full builds, and `tests/modules/` covers
-  browser module logic. See `.github/workflows/test.yml` for CI.
+  browser module logic.  See `.github/workflows/test.yml` for CI.
 
 ## Run tests
 
-From the engine repository root, run ERT in `engine/`. It requires Emacs.
+From the engine repository root, run ERT in `engine/`.  It requires Emacs.
 Use Bash for the array in this command.
 
 ```bash
@@ -47,7 +47,7 @@ fi
 
 - Support Python 3.9 with the standard library only.
 - Start every Emacs Lisp file with `;;; -*- lexical-binding: t; -*-` or the
-  equivalent file header. Include the cookie in temporary files used for
+  equivalent file header.  Include the cookie in temporary files used for
   loading or evaluation.
 - Content stays plain LaTeX ([design philosophy](docs/philosophy.md)):
   without the site, the notes must still compile into the same linked PDFs.
@@ -59,15 +59,15 @@ fi
 - Treat changes to the [HTML contract](docs/html-contract.md) as breaking.
   Preserve published artifact paths and configuration compatibility within
   a major version.
-- Add an ERT regression test for every converter fix. Keep the docs,
+- Add an ERT regression test for every converter fix.  Keep the docs,
   examples, templates, and tests in sync with behaviour.
 
 ## Release
 
 1. Update [CHANGELOG.md](CHANGELOG.md) for the release and set
-   [VERSION](VERSION) to the plain version number `X.Y.Z`. Run the tests
+   [VERSION](VERSION) to the plain version number `X.Y.Z`.  Run the tests
    above and include both files in the release commit.
-2. Tag that commit `vX.Y.Z` and publish the exact tag. Treat it as immutable.
+2. Tag that commit `vX.Y.Z` and publish the exact tag.  Treat it as immutable.
 3. Move the `vX` major tag to the same commit and update it on the remote.
-   Use explicit tag refs when pushing. Check that the exact tag and the
+   Use explicit tag refs when pushing.  Check that the exact tag and the
    major tag resolve to the intended commit.

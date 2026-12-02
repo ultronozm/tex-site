@@ -1,6 +1,6 @@
 # HTML contract
 
-The converter writes each top-level `FILE.tex` to `FILE.html`. The guarantees
+The converter writes each top-level `FILE.tex` to `FILE.html`.  The guarantees
 below apply after the core converter and its hooks have run.
 
 ## Source and anchors
@@ -8,44 +8,44 @@ below apply after the core converter and its hooks have run.
 - The document head has `<meta name="tex-site:source" content="FILE.tex">`.
   The content is the source basename, including its extension.
 - Section headings and labeled theorem-like blocks keep Pandoc's IDs for
-  LaTeX labels. A labeled display has an anchor for each active LaTeX label.
+  LaTeX labels.  A labeled display has an anchor for each active LaTeX label.
   If the display has no ID, its first label becomes the display span's ID.
-  Other labels get empty spans immediately before the display. An existing
-  display ID is preserved. Labels in TeX comments do not generate anchors.
+  Other labels get empty spans immediately before the display.  An existing
+  display ID is preserved.  Labels in TeX comments do not generate anchors.
 - A reference to a locally labeled element uses its label as the fragment.
   For a resolved `\externaldocument` reference, the link points to the
   target document's `.html` with that document's original label as the
-  fragment. The import prefix remains in Pandoc's `data-reference` value.
+  fragment.  The import prefix remains in Pandoc's `data-reference` value.
   Resolved `\eqref` links show the aux number in upright parentheses.
 - A restored `thebibliography` entry has ID `ref-KEY` and class `bib-entry`.
-  Its label is in a `span.bib-label`. Citations resolved to these entries
+  Its label is in a `span.bib-label`.  Citations resolved to these entries
   link the label to the entry and keep any locator inside the brackets.
 
 ## Statements, math and proofs
 
 - Theorem-like blocks are `div` elements with their environment in the
-  class list. The converter recognizes its built-in theorem environments,
+  class list.  The converter recognizes its built-in theorem environments,
   environments declared with `\newtheorem` in the source, and names in
   the site's `boxed-environments`.
-- A theorem-like div with an ID has `data-tex-kind="ENV"`. When its
+- A theorem-like div with an ID has `data-tex-kind="ENV"`.  When its
   label has a nonempty aux number, the div also has
   `data-tex-number="NUMBER"` and the numbered Pandoc heading shows that
-  number. Unlabeled headings keep Pandoc's numbering.
+  number.  Unlabeled headings keep Pandoc's numbering.
 - Math spans use Pandoc's `math inline` and `math display` classes.
   A labeled display row uses its explicit TeX tag if present, or a tag
-  derived from its aux number. Multiple labels on one row share the
-  visible tag. Missing aux numbers are displayed as `??`.
+  derived from its aux number.  Multiple labels on one row share the
+  visible tag.  Missing aux numbers are displayed as `??`.
 - The converter prefixes numbered section headings with `§NUMBER.` and
   copies their text to corresponding TOC entries.
-- Standard Pandoc proofs use `div.proof`. The caption has class
-  `toggle-proof`, button semantics, and `aria-expanded`. The remainder
-  of the first paragraph is in `span.proof-rest`. The `folded` class
+- Standard Pandoc proofs use `div.proof`.  The caption has class
+  `toggle-proof`, button semantics, and `aria-expanded`.  The remainder
+  of the first paragraph is in `span.proof-rest`.  The `folded` class
   controls the visibility of the proof body.
 
 ## Modules and assets
 
 Every converted TeX page has one
-`<script type="application/json" id="tex-site-config">` in its head. Its
+`<script type="application/json" id="tex-site-config">` in its head.  Its
 contents have this shape:
 
 ```json
@@ -56,27 +56,27 @@ contents have this shape:
 ```
 
 The `modules` object contains configured options for modules active on the
-current page. An empty set is represented by `{}`. A module is eligible
-when its manifest exists. A configured `documents` glob list matches
-case-sensitively against the TeX basename. Modules whose manifest requires
-documents need an explicit matching list. The site ID comes from `site.id`,
+current page.  An empty set is represented by `{}`.  A module is eligible
+when its manifest exists.  A configured `documents` glob list matches
+case-sensitively against the TeX basename.  Modules whose manifest requires
+documents need an explicit matching list.  The site ID comes from `site.id`,
 the repository name in `site.githubRepository`, an ASCII lowercase
 hyphenated slug of `site.title`, or `tex-site`, in that order.
 The CLI requires an explicit `site.id` when exercises are enabled.
 
 The converter links module CSS and deferred JavaScript at
-`tex-site/MODULE/FILE`, relative to the page. A site build copies the
-manifest's assets to these paths. TeX pages, Org pages, and the index link
-to the site root stylesheet as `tex.css`. TeX pages link `site.assets`
+`tex-site/MODULE/FILE`, relative to the page.  A site build copies the
+manifest's assets to these paths.  TeX pages, Org pages, and the index link
+to the site root stylesheet as `tex.css`.  TeX pages link `site.assets`
 after module assets, in config order, using stylesheet links and deferred
-scripts. The module config block and TeX
+scripts.  The module config block and TeX
 source metadata belong to converted TeX pages.
 
 On pages opted into exercises, labeled divs in the configured
 `environments` (default `problem` and `exercise`) get a
-`data-progress-ids` attribute. Its decoded value is a JSON array, normally
-`["FILE.tex#label"]`. Site hooks may supply this attribute before the
-module runs. All IDs in those arrays must be unique within the page.
+`data-progress-ids` attribute.  Its decoded value is a JSON array, normally
+`["FILE.tex#label"]`.  Site hooks may supply this attribute before the
+module runs.  All IDs in those arrays must be unique within the page.
 Unlabeled matching environments produce a build warning.
 
 ## Index, listing and links
@@ -88,21 +88,21 @@ Unlabeled matching environments produce a build warning.
 | `title` | Note title, or the filename if the source has none. |
 | `abstract` | TeX abstract or Org description, or `null`. |
 | `dateCreated`, `dateModified` | Earliest and latest Git author dates as `YYYY-MM-DD HH:MM:SS`, or empty strings when there is no history. |
-| `file` | Source stem. The HTML page is `<file>.html`. |
+| `file` | Source stem.  The HTML page is `<file>.html`. |
 | `type` | `"tex"` or `"org"`. |
 | `source` | Source filename, including extension. |
 | `pdf` | PDF filename for TeX, or `null` for Org. |
 
 The default index puts note links in the Title column of `table#myTable`
-and source and PDF links in its Files column. The note pages themselves
+and source and PDF links in its Files column.  The note pages themselves
 use `div.my-links-container` for source, home (TeX), PDF (TeX) and optional
-history links, with class `my-link` on those links. An Org note has a source
-link and may have a history link. A site-supplied index can use its own markup.
+history links, with class `my-link` on those links.  An Org note has a source
+link and may have a history link.  A site-supplied index can use its own markup.
 
 ## Build metadata
 
 `tex-site/build.json` records the last completed build, including builds
-with note or hook failures. Only `sourceCommit` is a stable interface in v1.
+with note or hook failures.  Only `sourceCommit` is a stable interface in v1.
 The rest of the keys are informative.
 
 | Key | Value |
