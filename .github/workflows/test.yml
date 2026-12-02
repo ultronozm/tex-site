@@ -60,6 +60,8 @@ jobs:
           bin/tex-site chapters check --root tests/fixtures/chapters
           bin/tex-site build --root tests/fixtures/chapters --all --previous "" --strict
           python3 tests/check_chapters.py tests/fixtures/chapters
+      - name: Test the chapters book
+        run: python3 tests/test_chapters_book.py
       - name: Build and check the example workbook
         run: |
           bin/tex-site chapters check --root example-workbook

@@ -31,6 +31,7 @@ class Entry:
     part: str
     file: Path
     line: int
+    part_location: tuple = ()
 
     def relabel(self, line):
         """Replace the chapter link, preserving the rest of its source line."""
@@ -75,45 +76,70 @@ def _expanded_lines(root, file, sources, parents=(), location=None):
             yield file, number, line
 
 
-def read_collection(root, index, documents, *, sources=None):
+def collection_lines(root, index, sources=None):
+    """Yield the index lines in reading order, with their file and line number."""
+    root = root.resolve()
+    return _expanded_lines(root, site_path(root, index), {} if sources is None else sources)
+
+
+def read_collection(root, index, documents, *, sources=None, front_links=()):
     """Return entries from INDEX for buildable DOCUMENTS relative to ROOT.
 
     If supplied, SOURCES receives the original lines of each input file.
+    FRONT_LINKS names unnumbered navigation links before the first heading.
     """
-    root = root.resolve()
-    index = site_path(root, index)
-    if sources is None:
-        sources = {}
     entries = []
     seen_stems = set()
     seen_names = set()
+    found_front = set()
     part = ""
+    part_location = ()
     next_number = 1
-    for file, line, text in _expanded_lines(root, index, sources):
+    for file, line, text in collection_lines(root, index, sources):
         heading = PART.match(text)
         if heading:
             part = heading[1].strip()
+            part_location = (file, line)
         item = ITEM.match(text)
-        link = LINK.search(text, item.end()) if item else None
-        note = NOTE.fullmatch(link[1]) if link and link[1] is not None else None
-        if not note or f"{note[1]}.tex" not in documents:
-            continue
-        stem = note[1]
-        if stem in seen_stems:
-            raise CollectionError(f"{file}:{line}: note {stem!r} is listed twice")
-        seen_stems.add(stem)
-        label = link[2]
-        named = NAMED.match(label) if label else None
-        if named:
-            number = named[1]
-            if number in seen_names:
-                raise CollectionError(f"{file}:{line}: chapter name {number!r} is used twice")
-            seen_names.add(number)
-            title = label[named.end():]
+        if item:
+            link = LINK.search(text, item.end())
+            links = (link,) if link else ()
+        elif front_links and not part_location and text.lstrip().startswith("[["):
+            links = (link for link in LINK.finditer(text) if link[2] in front_links)
         else:
-            number = str(next_number)
-            next_number += 1
-            title = NUMBERED.sub("", label, count=1) if label else stem
-            label = f"{number}. {title}"
-        entries.append(Entry(stem, number, label, title, part, file, line))
+            continue
+        for link in links:
+            note = NOTE.fullmatch(link[1]) if link[1] is not None else None
+            available = note and f"{note[1]}.tex" in documents
+            label = link[2]
+            if not item:
+                if label in found_front:
+                    raise CollectionError(f"{file}:{line}: front link {label!r} is ambiguous")
+                if not available:
+                    raise CollectionError(f"{file}:{line}: front link {label!r} must target a buildable note")
+                found_front.add(label)
+            if not available:
+                continue
+            stem = note[1]
+            if stem in seen_stems:
+                raise CollectionError(f"{file}:{line}: note {stem!r} is listed twice")
+            seen_stems.add(stem)
+            named = NAMED.match(label) if item and label else None
+            if not item:
+                number, title = "", label
+            elif named:
+                number = named[1]
+                if number in seen_names:
+                    raise CollectionError(f"{file}:{line}: chapter name {number!r} is used twice")
+                seen_names.add(number)
+                title = label[named.end():]
+            else:
+                number = str(next_number)
+                next_number += 1
+                title = NUMBERED.sub("", label, count=1) if label else stem
+                label = f"{number}. {title}"
+            entries.append(Entry(stem, number, label, title, part, file, line, part_location))
+    missing = [label for label in front_links if label not in found_front]
+    if missing:
+        raise CollectionError(f"{index}: missing front links before the first Part: {', '.join(missing)}")
     return entries

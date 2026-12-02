@@ -215,6 +215,69 @@ example `\chapnumber{20261125T001000}` for
 `20261125T001000--introduction.tex`.  See the
 [configuration reference](config.md#modules) for custom index and output paths.
 
+### Collection PDF
+
+Set `modules.chapters.book` to an object to publish one PDF containing the
+complete chapters collection.  The book uses the PDFs from the current
+snapshot, including PDFs carried forward from an earlier build.  It has a
+cover, a table of contents, and PDF bookmarks for the Parts and sheets.
+The cover and contents use Roman page labels.  The sheets use continuous
+Arabic page labels.  Links inside a sheet remain available in its standalone
+PDF.  The assembled copy of a sheet loses those links during inclusion.
+
+```json
+{
+  "modules": {
+    "chapters": {
+      "book": {
+        "output": "collection.pdf",
+        "frontLinks": ["Overview"],
+        "siteUrl": "https://example.org/notes/"
+      }
+    }
+  }
+}
+```
+
+| Book option | Default | Meaning |
+| --- | --- | --- |
+| `output` | `"book.pdf"` | Site-relative PDF path, using letters, digits, periods, underscores and hyphens in its components.  Reserve it for the book. |
+| `title` | Org `#+TITLE`, then `site.title`, then `"Collection"` | Cover title and PDF metadata title. |
+| `author` | `site.author` | PDF metadata author. |
+| `subtitle` | `"The whole collection in one file"` | Cover subtitle.  Use `""` to omit it. |
+| `opening` | First prose paragraph before the index's links, list or headings | Org text for the cover, converted with Pandoc.  Use `""` to omit it. |
+| `repositoryUrl` | URL from `site.githubRepository`, when set | Repository link in the cover's build credit.  Use `""` to omit it. |
+| `siteUrl` | Omitted | Site link below the build credit. |
+| `frontLinks` | `[]` | Exact labels of unnumbered note links on navigation lines beginning with an Org link before the first Part.  The links use index order and leave chapter numbering and `chapters.tex` alone. |
+| `linkText` | `"the whole collection as one PDF"` | Link text in the Org macro. |
+| `linkPrefix` | `""` | Plain text inserted just before the link in HTML.  Use `" · "` to append it to an existing navigation line. |
+
+Use the chapters index (usually `index.org` or its includes) for the book's
+title, opening, and reading order.  In the site index, use
+`{{{book-link}}}` where you want the link followed by its page count,
+`{{{book-pages}}}` for just the count, and `{{{updated}}}` for the
+source commit's date.  The build supplies these macros to the index export
+without changing the Org source.  If you export the index outside tex-site,
+you can supply fallback definitions in the index or in an Org include.
+If the book build fails, the index still gets the update date and the
+book link and count render empty.
+
+The book runs after sheet conversion and before `build.after`.  The PDF
+is included in previews and deploys automatically.  The build records the
+generated path and removes the previously generated PDF when the book is
+disabled, renamed, or fails to build.
+
+Local builds use `pdflatex` with `pdfpages` (which pulls in `eso-pic`
+and `pdflscape` on TeX Live), `hyperref`, `amsmath`, and `amsfonts`.
+The Action's default TeX Live package list covers these.  When replacing
+`latex.texlive.packages`, include `pdfpages` with `scheme-basic` or
+`collection-latex`, or use a scheme or collection that includes them
+(such as `scheme-small`, `collection-latexrecommended`, or
+`collection-latexextra`).  A package-by-package installation can list
+`latex-bin`, `amsfonts`, `hyperref`, and `pdfpages`, plus the packages
+needed for the standalone notes, including `latexmk`.  Include `cm-super`
+for scalable fonts on the cover and contents pages.
+
 ## Writing a module
 
 Put a manifest and its assets in `modules/<name>/` in the engine repository.

@@ -5,7 +5,7 @@
   },
   "latex": {
     "texlive": {
-      "packages": ["scheme-basic", "latexmk", "hyperref", "tools"]
+      "packages": ["scheme-basic", "latexmk", "hyperref", "tools", "pdfpages", "cm-super"]
     }
   },
   "modules": {

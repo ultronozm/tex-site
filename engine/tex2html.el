@@ -1487,8 +1487,9 @@ A site's own index.org is used as written."
         (when (re-search-forward (format "^#\\+%s:.*$" (car field)) nil t)
           (replace-match (format "#+%s: %s" (car field) value) t t))))))
 
-(defun tex2html-make-index ()
-  "Write listing.json and export index.html in the content directory."
+(defun tex2html-make-index (&optional macro-file)
+  "Write listing.json and export index.html in the content directory.
+Prepend the generated Org definitions in MACRO-FILE, when supplied."
   (interactive)
   (let* ((tex2html-postprocess-html-functions tex2html-postprocess-html-functions)
          (tex2html-index-listing-entry-functions tex2html-index-listing-entry-functions)
@@ -1508,6 +1509,10 @@ A site's own index.org is used as written."
       (insert-file-contents template)
       (unless (equal template "index.org")
         (tex2html--fill-index-header))
+      (when macro-file
+        ;; Org prefers the first definition, including definitions in includes.
+        (goto-char (point-min))
+        (insert-file-contents macro-file))
       (setq buffer-file-name (expand-file-name "index.org"))
       (org-mode)
       (org-export-to-file 'html "index.html" nil nil nil nil
