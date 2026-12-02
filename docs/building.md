@@ -27,6 +27,12 @@ and `.org` files, subject to `exclude` and the reserved `index.org`.
 Preview stages the copied inputs in its temporary checkout.  The build
 [removes old outputs](#remove-old-outputs) before selecting notes.
 
+When [chapters](modules.md#chapters) is enabled, an in-place build checks
+the chapter labels and LaTeX table before planning.  It reports stale files
+in the step summary and continues with the existing sources.  When the
+committed table changes, the planner uses the usual LaTeX input dependencies
+to select notes that read it.
+
 The plan rebuilds all eligible notes when `--all` is set or when build
 metadata is missing or differs in engine version (from `VERSION`), the
 engine and module content hash, raw config hash, enabled module names, or
@@ -114,6 +120,7 @@ exports when available.
    precedence.
 2. The build runs `build.after` hooks, then writes `listing.json` and
    `index.html` using the root `index.org` or the [engine template](../engine/index.org).
+   It injects the assets for modules that opt into the index after export.
 3. The build runs `build.final` hooks, then generates the TeX report for
    missing aux files and dangling cross-references.  It checks links to
    local files and HTML fragments with [check-site-links.py](../engine/check-site-links.py).
@@ -192,6 +199,22 @@ Build a local copy from tracked and unignored new files.  See the
 `--all` rebuilds every eligible note.  It is off by default.  `--port PORT`
 serves the completed site via Python's HTTP server on the given port.
 Without a port the command exits after building.
+
+With the chapters module enabled, preview runs `tex-site chapters update`
+in your working tree before copying inputs.  Stage new chapter notes before
+previewing so the update can include them.
+
+### chapters
+
+```sh
+tex-site chapters update
+tex-site chapters check
+```
+
+Both commands require the [chapters module](modules.md#chapters).  The update
+rewrites stale index labels and the generated LaTeX table and prints the
+paths it changed.  The check reports stale files and exits with status 1 when
+an update is needed.
 
 ### convert
 

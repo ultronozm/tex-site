@@ -53,3 +53,10 @@ jobs:
         run: bin/tex-site build --root tests/fixtures/basic --all
       - name: Check the built fixture
         run: python3 tests/check_site.py tests/fixtures/basic
+      - name: Build and check the chapters fixture
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils
+          bin/tex-site chapters check --root tests/fixtures/chapters
+          bin/tex-site build --root tests/fixtures/chapters --all --previous "" --strict
+          python3 tests/check_chapters.py tests/fixtures/chapters

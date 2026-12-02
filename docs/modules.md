@@ -1,7 +1,7 @@
 # Modules
 
-Enable modules by name in your repository's `config.json`.  Every module accepts
-`documents`, a list of case-sensitive globs against TeX basenames.
+Enable modules by name in your repository's `config.json`.  Browser modules
+accept `documents`, a list of case-sensitive globs against TeX basenames.
 
 ## Site ID
 
@@ -126,6 +126,53 @@ discussion and handles sign-in.  Comments are stored in the repository's
 GitHub Discussions.  Leave the deprecated `site.commentsScript` empty when using
 this module so the page has one discussion widget and loads it on demand.
 
+## Chapters
+
+The chapters module numbers TeX notes in the order they appear in your Org
+index.  Enable it with `"modules": {"chapters": {}}` in `config.json`.
+A list item counts when its first link points to `STEM.html` with an Org
+`file:` link, and `STEM.tex` is a tracked, top-level note allowed by `exclude`.
+The index can use nested lists and include other Org files with
+`#+INCLUDE: "file.org"`.  Level-one headings mark parts.
+
+```org
+#+TITLE: A collection of notes
+
+* Main
+
+- [[file:introduction.html][1. Introduction]]
+- [[file:examples.html][2. Examples]]
+
+* Appendix
+
+- [[file:details.html][A1. Further details]]
+```
+
+Labels such as `A1. Further details` keep their names and leave the numeric
+sequence unchanged.  For other entries, tex-site adds or replaces the label's
+leading number.  A link without a label uses the note's stem as its title.
+Each note and each named chapter number can appear only once.
+
+Run `tex-site chapters update` after changing the order or adding notes.
+It updates each label in the file that contains the link and writes
+`chapters.tex`.  Commit those changes so the LaTeX files compile offline with
+the same numbers.  Run `tex-site chapters check` to detect stale labels or
+output.  Preview runs the update in your working tree, and the site build
+checks for stale files before planning.
+
+In each note, load the generated table and use the chapter number in the
+section numbering.
+
+```latex
+\newcounter{chap}\input{chapters}\chapnumber{\jobname}
+\renewcommand{\thesection}{\thechap.\arabic{section}}
+```
+
+The table also accepts a Denote timestamp at the start of the filename, for
+example `\chapnumber{20261125T001000}` for
+`20261125T001000--introduction.tex`.  See the
+[configuration reference](config.md#modules) for custom index and output paths.
+
 ## Writing a module
 
 Put a manifest and its assets in `modules/<name>/` in the engine repository.
@@ -137,11 +184,15 @@ Put a manifest and its assets in `modules/<name>/` in the engine repository.
 | `assets` | Array of strings | CSS and JavaScript filenames relative to the module directory |
 | `elisp` | Optional string | Emacs Lisp filename relative to the module directory |
 | `requiresDocuments` | Optional boolean | With `true`, require a `documents` list and activate only on matching pages |
-| `options` | Optional object | Module-specific keys accepted by the CLI, with types `"string"` or `"strings"` (an array of strings).  Every module gets `documents` automatically. |
+| `index` | Optional boolean | With `true`, inject the enabled module's assets and options into `index.html`. |
+| `options` | Optional object | Module-specific keys accepted by the CLI, with types `"string"` or `"strings"` (an array of strings).  Browser modules get `documents` automatically. |
 
 The CLI and converter discover modules from these manifests.  The build copies enabled assets to
 `tex-site/<name>/`.  The converter injects their relative URLs and one JSON
 block containing the site ID and options for the modules active on that page.
+After the index export, the converter injects the page-relative URLs and
+configuration for enabled modules whose manifests set `"index": true`.  The
+`documents` globs govern TeX pages.
 
 ```html
 <script type="application/json" id="tex-site-config">

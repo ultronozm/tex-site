@@ -23,6 +23,7 @@ cli = module_from_spec(spec)
 spec.loader.exec_module(cli)
 
 import tex_site_config as config_reader
+from tex_site_collection import CollectionError, read_collection
 
 
 def write(name, contents=""):
@@ -266,6 +267,150 @@ class RepositoryTest(unittest.TestCase):
         with patch.object(cli, "build", side_effect=stop_preview):
             self.assertEqual(cli.preview(args), 2)
         self.assertEqual(Path("_site/index.html").read_text(), "completed with failures")
+
+    def test_collection_follows_includes_and_numbers_the_first_links(self):
+        write("index.org", "- [[file:first.html][8. First]]\n"
+              "* Main\n"
+              '#+include: "parts/a.org" :lines "2-4"\n'
+              "- [[file:last.html]]\n")
+        write("parts/a.org", "  + Prefix [[file:aside.html][A1. An aside]]\n"
+              "** Subheading\n"
+              "  4) [[file:second.html][Second [draft] note]] [[file:first.html]]\n"
+              "  5. [[https://example.invalid][Other]] [[file:ignored.html]]\n"
+              "  6. [[file:missing.html]] [[file:ignored.html]]\n"
+              "  7. <https://example.invalid> [[file:ignored.html]]\n"
+              "  8. https://example.invalid [[file:ignored.html]]\n"
+              "     [[file:ignored.html]]\n"
+              '#+INCLUDE: "more.org"\n')
+        write("parts/more.org", "* Continued\n"
+              "  - [[file:third.html][9. Third]]\n")
+        documents = {"first.tex", "aside.tex", "second.tex", "third.tex", "last.tex",
+                     "ignored.tex", "missing.org"}
+        entries = read_collection(Path.cwd(), Path("index.org"), documents)
+        self.assertEqual(
+            [(e.stem, e.number, e.label, e.title, e.part, str(e.file), e.line) for e in entries],
+            [
+                ("first", "1", "1. First", "First", "", "index.org", 1),
+                ("aside", "A1", "A1. An aside", "An aside", "Main", "parts/a.org", 1),
+                ("second", "2", "2. Second [draft] note", "Second [draft] note",
+                 "Main", "parts/a.org", 3),
+                ("third", "3", "3. Third", "Third", "Continued", "parts/more.org", 2),
+                ("last", "4", "4. last", "last", "Continued", "index.org", 4),
+            ],
+        )
+
+    def test_collection_reports_duplicate_entries_and_recursive_includes(self):
+        write("index.org", '- [[file:a.html][S3. First]]\n#+INCLUDE: "other.org"\n')
+        for line, message in (
+            ("- [[file:a.html]]", "note 'a' is listed twice"),
+            ("- [[file:b.html][S3. Second]]", "chapter name 'S3' is used twice"),
+            ('#+INCLUDE: "index.org"', "recursive include of index.org"),
+        ):
+            with self.subTest(line=line):
+                write("other.org", f"\n{line}\n")
+                with self.assertRaisesRegex(CollectionError, f"other.org:2: {message}"):
+                    read_collection(Path.cwd(), Path("index.org"), {"a.tex", "b.tex"})
+
+    def test_chapters_commands_check_and_update_only_buildable_notes(self):
+        stem = "20261125T001000--first__note"
+        files = ("a.tex", f"{stem}.tex", "draft.tex", "excluded.tex", "nested/x.tex")
+        for name in files:
+            write(name)
+        write("config.json", json.dumps({
+            "exclude": ["draft", "excluded.tex"],
+            "modules": {"chapters": {"index": "contents.org", "output": "shared/numbers.tex"}},
+        }))
+        write("contents.org", f'# A comment\n#+INCLUDE: "guide.org"\n- [[file:{stem}.html]]')
+        guide = Path("guide.org")
+        guide.write_bytes(b" + Prefix [[file:a.html][18. First]]  End\r\n"
+                          b"- [[file:untracked.html]]\r\n- [[file:draft.html]]\r\n"
+                          b"- [[file:excluded.html]]\r\n- [[file:nested/x.html]]\r\n")
+        before = guide.read_bytes()
+        cli.git("add", "--", *files, "config.json", "contents.org", "guide.org")
+        write("untracked.tex")
+
+        def chapters(command):
+            return cli.run([sys.executable, ROOT / "bin/tex-site", "chapters", command,
+                            "--root", Path.cwd()], capture=True)
+
+        result = chapters("check")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr, "chapters: out of date: guide.org, contents.org, "
+                         "shared/numbers.tex; run tex-site chapters update\n")
+        self.assertEqual(guide.read_bytes(), before)
+        output = Path("shared/numbers.tex")
+        self.assertFalse(output.exists())
+
+        result = chapters("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            "chapters: updated guide.org", "chapters: updated contents.org",
+            "chapters: updated shared/numbers.tex",
+        ])
+        self.assertEqual(guide.read_bytes(), before.replace(b"18. First", b"1. First"))
+        self.assertTrue(Path("contents.org").read_text().endswith(f"[[file:{stem}.html][2. {stem}]]"))
+        table = output.read_text()
+        self.assertEqual([line for line in table.splitlines() if line.startswith(r"\chapters@set")], [
+            r"\chapters@set{a}{1}% a",
+            rf"\chapters@set{{{stem}}}{{2}}% {stem}",
+            rf"\chapters@set{{20261125T001000}}{{2}}% {stem}",
+        ])
+        self.assertIn(r"List it in contents.org\MessageBreak", table)
+        paths = (guide, Path("contents.org"), output)
+        times = [file.stat().st_mtime_ns for file in paths]
+        for command in ("check", "update"):
+            result = chapters(command)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "")
+        self.assertEqual([file.stat().st_mtime_ns for file in paths], times)
+
+        write("config.json", "{}")
+        for command in ("check", "update"):
+            result = chapters(command)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("enable modules.chapters", result.stderr)
+
+    def test_build_warns_about_stale_chapters_without_updating_them(self):
+        write("config.json", '{"modules":{"chapters":{}}}')
+        index = "- [[file:note.html][7. A note]]\n"
+        write("index.org", index)
+        write("note.tex")
+        write("chapters.tex", "% committed table\n")
+        cli.git("add", ".")
+        args = argparse.Namespace(previous="", since=None, all=True, fresh=False, force=[], strict=False)
+        with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(Path.cwd() / "summary.md")}), \
+                patch.object(cli, "build_tex") as compile_notes, patch.object(cli, "build_org"), \
+                patch.object(cli, "make_index", return_value=True), \
+                patch.object(cli, "check_links", return_value=True):
+            self.assertEqual(cli.build(args), 0)
+        self.assertEqual(compile_notes.call_args.args[0], ["note.tex"])
+        self.assertIn("- Warning: chapters: out of date: index.org, chapters.tex; "
+                      "run tex-site chapters update", Path("summary.md").read_text())
+        self.assertEqual(Path("index.org").read_text(), index)
+        self.assertEqual(Path("chapters.tex").read_text(), "% committed table\n")
+
+    def test_preview_updates_chapters_in_the_working_tree_before_copying(self):
+        write("config.json", '{"modules":{"chapters":{}}}')
+        write("index.org", '#+INCLUDE: "guide.org"\n')
+        write("guide.org", "- [[file:note.html][A note]]\n- [[file:new.html]]\n")
+        write("note.tex")
+        cli.git("add", ".")
+        write("new.tex")
+        root = Path.cwd()
+
+        def build_preview(_args, _previous, changes):
+            self.assertIn("chapters.tex", changes)
+            self.assertEqual(Path("chapters.tex").read_bytes(),
+                             (root / "chapters.tex").read_bytes())
+            self.assertEqual(Path("guide.org").read_bytes(), (root / "guide.org").read_bytes())
+            return 0
+
+        with patch.object(cli, "build", side_effect=build_preview), redirect_stdout(io.StringIO()) as log:
+            self.assertEqual(cli.preview(argparse.Namespace(all=False, port=None)), 0)
+        self.assertIn("Preview: running tex-site chapters update in the working tree.", log.getvalue())
+        self.assertEqual(Path("guide.org").read_text(),
+                         "- [[file:note.html][1. A note]]\n- [[file:new.html]]\n")
+        self.assertIn(r"\chapters@set{note}{1}", Path("chapters.tex").read_text())
 
     def test_deploy_guard_patterns_and_nojekyll(self):
         write(".gitignore", "*.pdf\n*.txt\n.nojekyll\n")

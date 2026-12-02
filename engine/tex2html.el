@@ -71,12 +71,17 @@ EXCLUDE-LIST may contain either `foo.tex' or `foo'."
   "Return tracked standalone top-level TeX files in DIRECTORY."
   (let* ((default-directory (or directory default-directory))
          (exclude-list (tex2html-exclude-from-config default-directory))
+         (chapters (assoc "chapters" (tex2html-config-get '("modules"))))
+         (chapter-output (when chapters
+                           (file-truename (or (assoc-default "output" (cdr chapters))
+                                              "chapters.tex"))))
          (files (split-string
                  (shell-command-to-string "git ls-files -- '*.tex'")
                  "\n" t)))
     (cl-remove-if
      (lambda (file)
        (or (string-match-p "/" file)
+           (and chapter-output (equal (file-truename file) chapter-output))
            (tex2html--excluded-file-p file exclude-list)))
      files)))
 
@@ -909,7 +914,8 @@ If the current buffer has no </head>, do nothing."
                      documents)))))
 
 (defun tex2html--module-manifests (config source)
-  "Return manifests for SOURCE and record their active options from CONFIG."
+  "Return manifests for SOURCE and record their active options from CONFIG.
+If SOURCE is nil, select modules that opt into the index."
   (let ((modules (gethash "modules" config)) manifests)
     (when (hash-table-p modules)
       (dolist (name (sort (hash-table-keys modules) #'string<))
@@ -918,7 +924,9 @@ If the current buffer has no </head>, do nothing."
                                        tex2html-modules-directory))
                (manifest (tex2html--read-json-object file)))
           (when (and manifest (hash-table-p options)
-                     (tex2html--module-active-p manifest options source))
+                     (if source
+                         (tex2html--module-active-p manifest options source)
+                       (eq (gethash "index" manifest) t)))
             (puthash name options tex2html-active-modules)
             (push (cons name manifest) manifests)))))
     (nreverse manifests)))
@@ -1394,6 +1402,10 @@ A site's own index.org is used as written."
     (with-temp-buffer
       (insert-file-contents "index.html")
       (tex2html-add-style-to-html-head)
+      (when-let* ((config (tex2html--read-json-object tex2html-config-file))
+                  (tex2html-active-modules (make-hash-table :test 'equal))
+                  (manifests (tex2html--module-manifests config nil)))
+        (tex2html--inject-module-assets config manifests))
       (write-region nil nil "index.html" nil 'silent))))
 
 (require 'org)

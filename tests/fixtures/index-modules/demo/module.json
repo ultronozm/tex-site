@@ -1,0 +1,6 @@
+{
+  "name": "demo",
+  "index": true,
+  "assets": ["read.css", "assets/read more.js"],
+  "options": {"mode": "string"}
+}
