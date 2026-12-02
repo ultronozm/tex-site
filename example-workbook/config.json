@@ -1,0 +1,10 @@
+{
+  "site": {
+    "id": "divisibility-workbook",
+    "title": "Divisibility workbook"
+  },
+  "modules": {
+    "chapters": {},
+    "exercises": {"documents": ["*"]}
+  }
+}

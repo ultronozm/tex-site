@@ -1,0 +1,5 @@
+#+TITLE: Divisibility workbook
+#+OPTIONS: toc:nil
+
+- [[file:divisibility.html][1. Divisibility]]
+- [[file:common-divisors.html][2. Common divisors]]

@@ -314,6 +314,8 @@ along with any assets it needs.
 
 Modules are off until listed in `config.json`.  Read the
 [module guide](modules.md) for exercises, reference previews, and comments.
+To publish a series of numbered exercise sheets, follow
+[Set up a workbook](workbook.md).
 
 ## Other hosts
 

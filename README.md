@@ -47,6 +47,7 @@ committing a `.tex` file.
 
 - [Design philosophy](docs/philosophy.md)
 - [Setup and authoring guide](docs/guide.md)
+- [Set up a workbook](docs/workbook.md)
 - [Agent checklist](docs/agents.md)
 - [Configuration reference](docs/config.md)
 - [Build process and CLI](docs/building.md)

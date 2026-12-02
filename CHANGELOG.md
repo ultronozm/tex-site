@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add a workbook setup guide and a two-sheet example workbook checked in CI.
+
 ## 1.2.0 (2026-12-02)
 
 - Port the workbook's exercise tracking, including reading cards, hints,

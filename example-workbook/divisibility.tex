@@ -1,0 +1,32 @@
+\documentclass{amsart}
+\usepackage{hyperref}
+\usepackage{xr-hyper}
+\newcounter{chap}
+\input{chapters}\chapnumber{\jobname}
+\renewcommand{\thesection}{\thechap.\arabic{section}}
+\newtheorem{problem}{Problem}[section]
+
+\begin{document}
+\title{Divisibility}
+\maketitle
+
+\section{Multiples}\label{sec:multiples}
+
+For integers $a$ and $d>0$, write $d\mid a$ if $a$ is an integer multiple of $d$.
+
+\begin{problem}\label{pr:transitivity}
+  Let $a,b,d$ be positive integers.  Show that if $d\mid a$ and $a\mid b$,
+  then $d\mid b$.
+\end{problem}
+
+\begin{problem}\label{pr:subtract-multiple}
+  Suppose $d$ divides both $a$ and $b$.  Show that $d\mid(a-qb)$ for every
+  integer $q$.
+\end{problem}
+
+\section*{Hints}
+\begin{description}
+  \item[\ref{pr:transitivity}] Write $a=du$ and $b=av$.
+  \item[\ref{pr:subtract-multiple}] Write $a$ and $b$ as multiples of $d$.
+\end{description}
+\end{document}

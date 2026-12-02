@@ -1,0 +1,34 @@
+\documentclass{amsart}
+\usepackage{hyperref}
+\usepackage{xr-hyper}
+\externaldocument[div-]{divisibility}
+\newcounter{chap}
+\input{chapters}\chapnumber{\jobname}
+\renewcommand{\thesection}{\thechap.\arabic{section}}
+\newtheorem{problem}{Problem}[section]
+
+\begin{document}
+\title{Common divisors}
+\maketitle
+
+\section{Remainders}\label{sec:remainders}
+
+We use Problem~\ref{div-pr:subtract-multiple} to find common divisors.
+
+\begin{problem}\label{pr:same-divisors}
+  Let $a,b,q,r$ be integers with $a=qb+r$ and $0\le r<b$.  Show that the
+  positive common divisors of $a$ and $b$ are exactly those of $b$ and $r$.
+\end{problem}
+
+\begin{problem}\label{pr:gcd-84-30}
+  Show that the greatest common divisor of $84$ and $30$ is $6$.
+\end{problem}
+
+\section*{Hints}
+\begin{description}
+  \item[\ref{pr:same-divisors}] Use $r=a-qb$ in one direction and $a=r+qb$
+    in the other.
+  \item[\ref{pr:gcd-84-30}] Apply the previous problem repeatedly, starting
+    by dividing $84$ by $30$.
+\end{description}
+\end{document}
