@@ -59,7 +59,7 @@ $(document).ready(function() {
                     ? `<a href="${source}">${item.type || 'tex'}</a> <a href="${item.pdf}">pdf</a>`
                     : `<a href="${source}">${item.type || 'source'}</a>`;
                 const link = document.createElement('a');
-                link.href = encodeURIComponent(item.file) + '.html';
+                link.href = item.file.split('/').map(encodeURIComponent).join('/') + '.html';
                 link.textContent = item.title;
                 if (item.sheetProgress) {
                     link.dataset.sheetProgress = JSON.stringify(item.sheetProgress);
