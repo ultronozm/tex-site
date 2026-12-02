@@ -1,58 +1,20 @@
 # Set up a tex-site
 
-## Prerequisites
-
-For a site built on GitHub, you need a GitHub account and a browser.  GitHub
-Actions runs the build tools for you.  Local preview is optional.
-
-### Install local tools
-
-Local builds use Git, Python 3.9 or later, Bash, Perl, TeX Live with
-`latexmk`, Pandoc 3.12 or later, and Emacs 29 or later.
-
-- **macOS with Homebrew.**  Run `brew install git python emacs` and
-  `brew install --cask mactex-no-gui` for MacTeX with `latexmk`.  Open a
-  new terminal and check that `/Library/TeX/texbin` is on `PATH`.
-- **Debian or Ubuntu.**  Run
-  `sudo apt install git python3 emacs perl latexmk texlive-latex-extra texlive-science texlive-fonts-recommended`.
-  If the packaged Emacs is older than 29, use a newer distribution
-  release or backport that provides Emacs 29 or later.
-- **Pandoc.**  Download 3.12 or later for your OS and architecture.  Use
-  the macOS installer or install the Debian package with
-  `sudo apt install ./pandoc-*.deb` from the directory with the download.
-  [Pandoc releases](https://github.com/jgm/pandoc/releases)
+You can set up and publish your site with a GitHub account and a browser.
+GitHub Actions runs the build tools for you.
 
 ## Create the repository
 
 Create a GitHub repository for your notes.  These instructions use `main`
-for the source branch.  Start with an empty repository if you plan to use
-`init`.  If you already have files, use the template list below to add the
-missing files and merge any changes into existing ones.
-
-### Use the command line
-
-Clone the empty child repository and get a tex-site checkout alongside it.
-Use the same engine ref as your workflow, which starts at `v1`.
-
-```sh
-git clone https://github.com/ultronozm/tex-site.git tex-site
-git -C tex-site checkout --detach refs/tags/v1
-git clone https://github.com/OWNER/REPO.git notes
-cd notes
-git branch -m main
-../tex-site/bin/tex-site init
-```
-
-Replace `OWNER/REPO` with your repository. `init` needs Python but does
-not call the typesetting tools.  It stops before writing anything if one of
-the four starter paths already exists.
+for the source branch.  If you already have files, use the template list
+below to add the missing files and merge changes into existing ones.
 
 ### Use the GitHub web editor
 
 Create each file in your repository with **Add file → Create new file**.
 On an empty repository's **Quick setup** screen, use **creating a new file**
-for the first one.  Copy each template from the engine ref used by the
-workflow.
+for the first one.  Copy each template from the tex-site ref used by the
+workflow.  [Version and tag details](upgrading.md#future-upgrades)
 
 | Template | Path in your repository |
 | --- | --- |
@@ -77,7 +39,7 @@ other than `main`, and update the push trigger in the workflow to match.
 ```
 
 `site.title`, `site.author` and `site.email` fill the header of the default
-index page.  A [custom index.org](#customise-the-index-and-stylesheet) sets
+index page.  A [custom index.org](#customize-the-index-and-stylesheet) sets
 its own.
 
 ## Write a TeX note
@@ -105,7 +67,7 @@ The square of an even integer is even.
 ```
 
 Keep images, shared preambles, and bibliography files in the repository.
-You can organise them under directories such as `shared/` and
+You can organize them under directories such as `shared/` and
 `images/`.  Reference the files with relative paths.  For example, use
 `\input{shared/preamble}` or `\bibliography{shared/refs}` with the
 appropriate LaTeX setup.  Only root-level notes build as separate pages.
@@ -119,9 +81,16 @@ stem to `exclude` in `config.json`.
 ```
 
 Merge these examples into your existing JSON object.  Track shared inputs
-so the build can record them as dependencies.  Check HTML as well as PDF
-when using custom macros or included files.
+so the build can record them as dependencies.
 [Planning rules](building.md#plan-the-build)
+
+### What converts well
+
+Standard LaTeX with `amsart`, `amsthm`, and `amsmath` converts well, as do
+`xr-hyper` references and bibliographies written with `thebibliography` or
+BibTeX.  TikZ pictures, unusual packages, and heavy custom macros may be
+missing from the HTML.  Check the HTML after publishing.  Every successfully
+built TeX note includes its PDF.
 
 ## Reference another note
 
@@ -139,13 +108,12 @@ Here `other.tex` defines `\label{thm:result}`.
 See Theorem~\ref{prefix-thm:result}.
 ```
 
-Use the other note's stem as the argument.  Its aux file supplies the
-numbers.  The build reuses aux files for unchanged notes and builds
-selected TeX notes in filename order.  It retries failed notes once, then
-rebuilds successful importers that ran before a successful target, with up
-to three cross-reference passes.  This
-covers the usual case where two notes refer to each other.  In HTML, the
-resolved link points to `other.html#thm:result`.
+Put each `\externaldocument` at the start of its own line and use the other
+note's stem as the argument.  In HTML, the resolved link points to
+`other.html#thm:result`.
+
+References between notes resolve automatically, including mutual ones.
+[Cross-reference build details](building.md#compile-and-convert)
 
 ## Write an Org note
 
@@ -169,16 +137,14 @@ a distinct stem so the generated HTML filenames are distinct.
 Delete the source with `git rm`, or rename it with `git mv`, and commit
 the change.  Renaming changes the published URLs, so update references
 and `\externaldocument` imports.  To keep the source published but stop
-generating its note page, add its filename or stem to `exclude`.  The
-next build drops the previous note's generated top-level PDF, HTML and
-aux files.  If the previous snapshot predates that tracking, run the
-composite Action with `fresh: true` in its workflow step's `with` block.
+generating its note page, add its filename or stem to `exclude`.  See how
+the [build removes old outputs](building.md#remove-old-outputs).
 
 ## Push and enable GitHub Pages
 
 Commit your sources and starter files to `main`.  In the browser, use
 **Commit changes**.  From the command line, for the TeX example above, run
-the following from the child repository.
+the following from your repository.
 
 ```sh
 git add .github/workflows/site.yml config.json AGENTS.md .gitignore parity.tex
@@ -196,7 +162,7 @@ Under **Build and deployment**, set **Source** to **Deploy from a branch**.
 Under **Branch**, select **deploy** and **/ (root)**, then click **Save**.
 Once Pages publishes, click **Visit site** in the Pages settings.  A
 project site normally uses `https://OWNER.github.io/REPO/`.  A user or
-organisation site named `OWNER.github.io` uses `https://OWNER.github.io/`.
+organization site named `OWNER.github.io` uses `https://OWNER.github.io/`.
 
 ## Trust model
 
@@ -205,19 +171,57 @@ The publishing workflow runs hooks, `build.elisp`, and `latexmk`
 the repository.  Never add a `pull_request` trigger to that workflow.
 Review changes to `config.json`, `*.el`, `latexmkrc`, and scripts as
 executable code.
+You can pin the starter workflow's `actions/checkout@v4` to a reviewed
+commit SHA and record the tag in a comment.
 
-The snapshot publishes the entire tracked tree to Pages, including from
-a private repository.  Private sources are unsupported.  Keep private
-material and secrets out of the source repository. `exclude` controls
-which notes are built.
+The deploy branch publishes the entire tracked tree to Pages, even if your
+repository is private.  Keep private material and secrets out of your
+repository.  `exclude` controls which notes are built.
 
 Readers' browsers load MathJax from jsDelivr.  The default index also
 loads jQuery and DataTables from their CDNs.  When the comments module is
 enabled, opening **Discussion** contacts giscus.app.
 
+## Use the command line
+
+To create the starter files locally, clone your empty repository and put
+a local copy of tex-site alongside it.  Use the same tex-site ref as the
+workflow.
+
+```sh
+git clone https://github.com/ultronozm/tex-site.git tex-site
+git -C tex-site checkout --detach refs/tags/v1
+git clone https://github.com/OWNER/REPO.git notes
+cd notes
+git branch -m main
+../tex-site/bin/tex-site init
+```
+
+Replace `OWNER/REPO` with your repository.  These commands require Git and
+Python 3.9 or later.  `init` stops before writing anything if one of the
+four starter paths already exists.  Then [set the site details](#set-the-site-details)
+and [push and enable GitHub Pages](#push-and-enable-github-pages).
+
+## Install local tools
+
+Local builds use Git, Python 3.9 or later, Bash, Perl, TeX Live with
+`latexmk`, Pandoc 3.12 or later, and Emacs 29 or later.
+
+- **macOS with Homebrew.**  Run `brew install git python emacs` and
+  `brew install --cask mactex-no-gui` for MacTeX with `latexmk`.  Open a
+  new terminal and check that `/Library/TeX/texbin` is on `PATH`.
+- **Debian or Ubuntu.**  Run
+  `sudo apt install git python3 emacs perl latexmk texlive-latex-extra texlive-science texlive-fonts-recommended`.
+  If the packaged Emacs is older than 29, use a newer distribution
+  release or backport that provides Emacs 29 or later.
+- **Pandoc.**  Download 3.12 or later for your OS and architecture.  Use
+  the macOS installer or install the Debian package with
+  `sudo apt install ./pandoc-*.deb` from the directory with the download.
+  [Pandoc releases](https://github.com/jgm/pandoc/releases)
+
 ## Preview locally
 
-From the child repository, use the same tex-site checkout as in the
+From your repository, use the same tex-site checkout as in the
 [command-line setup](#use-the-command-line).
 
 ```sh
@@ -229,8 +233,8 @@ Open `http://localhost:8000/`.  The preview uses tracked and unignored new
 files.  It writes the completed site to `_site/` and reuses outputs on
 later runs.  Press Ctrl-C to stop the server.  Omit `--port` to build the
 directory without starting a server.  Add `--all` to rebuild every eligible
-note.  Note and hook failures are reported alongside a completed preview.
-If the build stops, the previous preview stays in place.
+note.  See the [build exit statuses](building.md#build-exit-statuses) for
+when the preview updates.
 
 To compile and render a single TeX note in the source directory, run the
 following.  This writes the PDF, HTML and TeX build files beside the note.
@@ -240,7 +244,7 @@ Use preview to refresh the site index.
 ../tex-site/bin/tex-site convert parity.tex
 ```
 
-## Customise the index and stylesheet
+## Customize the index and stylesheet
 
 Copy the [default index](../engine/index.org) to `index.org` at the root
 and edit its `#+TITLE:`, `#+AUTHOR:`, and content.  The copy replaces the
@@ -255,10 +259,6 @@ along with any assets it needs.
 
 Modules are off until listed in `config.json`.  Read the
 [module guide](modules.md) for exercises, reference previews, and comments.
-Exercise controls require an explicit `site.id` and a nonempty
-`documents` list, for example `["parity.tex"]`.  Use labeled exercise
-environments on those pages.
-Use `["*"]` only if you intend to opt every TeX note in.
 
 ## Troubleshooting
 
@@ -282,6 +282,4 @@ Use `["*"]` only if you intend to opt every TeX note in.
 
 ## Upgrade
 
-Read the [changelog](../CHANGELOG.md) and [upgrading guide](upgrading.md).
-For a site pinned to an exact release, update the action ref in
-`.github/workflows/site.yml` and preview with the matching CLI.
+See the [changelog](../CHANGELOG.md) and [upgrading guide](upgrading.md).

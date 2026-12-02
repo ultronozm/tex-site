@@ -59,10 +59,8 @@ The `modules` object contains configured options for modules active on the
 current page.  An empty set is represented by `{}`.  A module is eligible
 when its manifest exists.  A configured `documents` glob list matches
 case-sensitively against the TeX basename.  Modules whose manifest requires
-documents need an explicit matching list.  The site ID comes from `site.id`,
-the repository name in `site.githubRepository`, an ASCII lowercase
-hyphenated slug of `site.title`, or `tex-site`, in that order.
-The CLI requires an explicit `site.id` when exercises are enabled.
+documents need an explicit matching list.  See [Site ID](modules.md#site-id)
+for how the site ID is chosen.
 
 The converter links module CSS and deferred JavaScript at
 `tex-site/MODULE/FILE`, relative to the page.  A site build copies the

@@ -2,13 +2,13 @@
 
 ## Layout
 
-- `bin/tex-site` is the CLI and build planner. `bin/tex_site_config.py`
-  validates child configuration and supplies CI TeX Live settings.
-- `action.yml` is the composite Action. `templates/` contains the starter
-  files that `tex-site init` copies into a child repository.
+- `bin/tex-site` is the CLI and build planner.  `bin/tex_site_config.py`
+  validates site configuration and supplies CI TeX Live settings.
+- `action.yml` is the composite Action.  `templates/` contains the starter
+  files that `tex-site init` copies into a site's repository.
 - `engine/` contains the TeX and Org converters, index, stylesheet, and
   link checks.  Browser modules and their manifests are under `modules/`.
-- `example/` is the sample child. `tests/ert/` covers the converter,
+- `example/` is the sample site.  `tests/ert/` covers the converter,
   `tests/fixtures/basic/` covers full builds, and `tests/modules/` covers
   browser module logic.  See `.github/workflows/test.yml` for CI.
 
@@ -26,7 +26,13 @@ Use Bash for the array in this command.
 )
 ```
 
-With the local toolchain from the [setup guide](docs/guide.md#prerequisites),
+Run the CLI tests from the repository root.
+
+```sh
+python3 tests/test_cli.py
+```
+
+With the local toolchain from the [setup guide](docs/guide.md#install-local-tools),
 build the tracked fixture and run its assertions from the repository root.
 The fixture build writes generated files beside the fixture sources.
 
@@ -35,7 +41,7 @@ bin/tex-site build --root tests/fixtures/basic --all --previous ""
 python3 tests/check_site.py tests/fixtures/basic
 ```
 
-Run the Node tests when Node is available.
+Run the Node tests from the repository root when Node is available.
 
 ```sh
 if command -v node >/dev/null 2>&1; then
@@ -49,18 +55,15 @@ fi
 - Start every Emacs Lisp file with `;;; -*- lexical-binding: t; -*-` or the
   equivalent file header.  Include the cookie in temporary files used for
   loading or evaluation.
-- Content stays plain LaTeX ([design philosophy](docs/philosophy.md)):
-  without the site, the notes must still compile into the same linked PDFs.
-  Features read standard LaTeX, site conventions written in LaTeX, or new
-  markup that ships with a LaTeX definition; never markup that only the web
-  understands.  Site choices go in `config.json`.
+- Without the site, the notes must still compile into the same linked
+  PDFs.  See the [design philosophy](docs/philosophy.md).
 - Write prose with two spaces after each sentence.
-- Keep the engine generic and put site-specific behaviour in extensions.
+- Keep the engine generic and put site-specific behavior in extensions.
 - Treat changes to the [HTML contract](docs/html-contract.md) as breaking.
-  Preserve published artifact paths and configuration compatibility within
-  a major version.
+  Preserve published artifact paths and compatibility with configuration and the
+  [public Elisp API](docs/extending.md#public-v1-api) within a major version.
 - Add an ERT regression test for every converter fix.  Keep the docs,
-  examples, templates, and tests in sync with behaviour.
+  examples, templates, and tests in sync with behavior.
 
 ## Release
 
