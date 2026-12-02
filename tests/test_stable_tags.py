@@ -39,8 +39,11 @@ class StableTags(unittest.TestCase):
                        "modules": {"stable-tags": {"registry": "registry.tsv", "assignParts": ["Part I"]},
                                    "exercises": {"documents": ["*.tex"]}}}
         self.write("config.json", json.dumps(self.config))
+        # Use the fixture without its review problem, so allocation sees two items.
+        source = (ROOT / "tests/fixtures/basic/exercises.tex").read_text()
+        source = re.sub(r"\\section\*\{Looking back\}.*?\\end\{problem\}\n\n", "", source, flags=re.S)
         for name in (FIRST, "other.tex"):
-            shutil.copyfile(ROOT / "tests/fixtures/basic/exercises.tex", self.root / name)
+            (self.root / name).write_text(source)
         self.write("index.org", f"* Part I\n- [[file:{Path(FIRST).stem}.html][One]]\n"
                                 "* Part II\n- [[file:other.html][Two]]\n")
         self.registry.write_bytes(b"# Original header\r\n" + f"2222\t{KEY}".encode())
