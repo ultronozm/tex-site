@@ -1,9 +1,19 @@
 # Modules
 
-Enable modules by name in a site's `config.json`.  Every module accepts
+Enable modules by name in your repository's `config.json`.  Every module accepts
 `documents`, a list of case-sensitive globs against TeX basenames.
-Use a stable `site.id` to keep the same browser storage namespace when
-the site moves within an origin.
+
+## Site ID
+
+`site.id` sets the browser storage namespace.  Set a stable ID that's
+unique to your site on its origin.  All GitHub Pages project sites of an
+owner share that origin's browser storage.  Exercises require an explicit,
+nonempty `site.id`.
+
+If `site.id` is absent or empty, tex-site tries the repository name from
+`site.githubRepository`, an ASCII lowercase hyphenated slug of
+`site.title`, and finally `tex-site`.  A derived ID can change when you
+rename the repository or change its title.
 
 ## Exercises
 
@@ -27,12 +37,10 @@ saved note.
 }
 ```
 
-- Set an explicit `site.id` unique to this site on the origin.  All Pages
-  project sites of an owner share that origin's localStorage.
 - `documents` is a required, nonempty list of document globs.  Use `["*"]` to opt
   all documents in.
-- `environments` lists the TeX environments to treat as exercises.  Exercises
-  need labels so they can be given stable progress IDs.
+- `environments` lists the TeX environments to treat as exercises.  Label
+  each exercise to give it a stable progress ID such as `parity.tex#ex:sum`.
 
 Progress is local to the browser profile and origin.  Toggles and note edits
 use the first ID in `data-progress-ids` for new writes, with later IDs serving
@@ -54,6 +62,14 @@ may load its usual font assets.  Browser storage can be read by scripts on the
 same origin.  Exports contain the reader's notes and statement excerpts, so
 anyone with a copy can read them.  Exercise controls are hidden if
 `localStorage` is unavailable and when printing.
+
+### Keep existing reader data
+
+On the same origin, keep `site.id` equal to the existing storage
+namespace and keep the old exercise IDs.  If an ID changes, preserve
+the old one as an alias in `data-progress-ids`.  When moving to a new
+origin or storage namespace, readers can export their progress and notes
+before the move and import the JSON afterwards.
 
 ## Reference previews
 
@@ -100,9 +116,9 @@ into the module configuration.
 }
 ```
 
-All options are strings. `repo`, `repoId`, `category`, and `categoryId` are
-required. `mapping` defaults to `pathname` and also accepts `url`, `title`, and
-`og:title`. `theme` defaults to `preferred_color_scheme` and `lang` to `en`.
+All options are strings.  `repo`, `repoId`, `category`, and `categoryId` are
+required.  `mapping` defaults to `pathname` and also accepts `url`, `title`, and
+`og:title`.  `theme` defaults to `preferred_color_scheme` and `lang` to `en`.
 
 The module has no browser storage of its own.  Opening the disclosure contacts
 giscus.app, which receives the page information needed to look up its

@@ -5,7 +5,7 @@ labeled exercises in [exercises.tex](exercises.tex).  The exercise controls
 are enabled for the second note through [config.json](config.json).
 The build uses the engine's index and stylesheet.
 
-From the tex-site repository root, run:
+Run this command from the tex-site repository root.
 
     bin/tex-site preview --root example --port 8000
 

@@ -1,24 +1,21 @@
-# Work on a tex-site child repository
+# Work on a repository that uses tex-site
 
-Read the [design philosophy](philosophy.md) first.  The user's notes are
-ordinary LaTeX documents and must keep compiling, without the site, into the
-same linked PDFs.  Never add markup that only the web understands.  Put site
-choices in `config.json`.
+The notes must compile into the same linked PDFs without the site.  See
+the [design philosophy](philosophy.md).
 
 ## Before setup
 
-- Confirm the GitHub repository name and owner and which notes and
-  supporting files may be published.  Private sources are unsupported.
+- Confirm the GitHub repository name and owner and that its tracked files
+  may be published.  See the [trust model](guide.md#trust-model).
 - Ask for the site title and author as they should appear on the index.
-- Ask which modules to enable.  For exercises, set an explicit `site.id`
-  and confirm eligible filenames and labeled environments.
-- Treat the whole tracked tree and the generated files as publishable.
+- Ask which modules to enable and, for [exercises](modules.md#exercises),
+  confirm eligible filenames and labeled environments.
 
 ## Set up
 
-1. Use a tex-site checkout at the same ref as the Action.  From the child
-   repository root, run the following.  Substitute the absolute path to the
-   engine checkout.  If starter files exist, merge the relevant
+1. Use a tex-site checkout at the same ref as the Action.  From the
+   site's repository root, run the following with the path to your copy
+   of tex-site.  If starter files exist, merge the relevant
    [templates](guide.md#use-the-github-web-editor) by hand.
 
    ```sh
@@ -30,18 +27,20 @@ choices in `config.json`.
    Set `site.title` and `site.author` for the default index and
    `site.githubRepository` for history links.  Configure only the requested
    [modules](modules.md).
-3. If the local tools are available, run the following from the child root.
-   Open `http://localhost:8000/`,
-   inspect `_site/index.html`, and check the rendered notes, PDF links,
-   cross-references, and requested controls in `_site/`.
+3. If the local tools are available, run the following from the site's
+   repository root.  Otherwise, [verify without local TeX](#verify-without-local-tex)
+   after pushing.
 
    ```sh
    /path/to/tex-site/bin/tex-site check
    /path/to/tex-site/bin/tex-site preview --port 8000
    ```
 
+   Open `http://localhost:8000/` and check the index, rendered notes, PDF
+   links, cross-references, and requested controls.
+
 4. Review the staged files for publication.  Commit and push the source
-   branch when authorised.  For a new site with the default branch and
+   branch when authorized.  For a new site with the default branch and
    the example note `parity.tex`, use the commands below.  Add the other
    approved content paths explicitly.
 
@@ -56,14 +55,14 @@ choices in `config.json`.
    and check that the live index, HTML, and PDF open at the expected URLs.
    If verification is limited to CI, report what you could check there.
 
-## Trust model
+## Verify without local TeX
 
-The publishing workflow runs hooks, `build.elisp`, and `latexmk`
-(including any repository `latexmkrc`) with a token that can write to
-the repository.  Never add a `pull_request` trigger to that workflow.
-Review changes to `config.json`, `*.el`, `latexmkrc`, and scripts as
-executable code.  Optionally pin the template's `actions/checkout@v4`
-to a reviewed commit SHA with the tag in a comment.
+Push the changes to a branch when authorized.  Once **Publish site** is
+available on the default branch, open **Actions → Publish site → Run
+workflow**.  Choose the branch you pushed, set `deploy_branch` to
+`deploy-test`, and click **Run workflow**.  Read the Actions summary for
+planned notes, failures, and link reports, then inspect the `deploy-test`
+snapshot.  See the [migration dry run](upgrading.md#replace-the-copied-engine).
 
 ## Maintain
 
@@ -77,17 +76,16 @@ to a reviewed commit SHA with the tag in a comment.
 
 - After pushing, read the Actions summary.  Check the planned notes, failures,
   and link reports.  Use **Run workflow** with `rebuild_all` for a full
-  rebuild or set `force` to specific notes.  The composite Action's `fresh`
-  input rebuilds every note without carrying forward a snapshot.
-- Never hand-edit generated files or the deploy branch.  Never commit secrets.
+  rebuild or set `force` to specific notes.  See the [Action inputs](building.md#action-inputs)
+  for a fresh build.
+- Never hand-edit generated files or the deploy branch.
   Leave modules and shell escape disabled unless the user asks for them.
   Renaming a note breaks its existing URLs.  Renaming a label can break
   links to that fragment and change exercise IDs.
 - For upgrades, read the [changelog](../CHANGELOG.md) and
-  [upgrade policy](upgrading.md#future-upgrades).  Preview with the target ref
-  before changing an exact pin.
+  [upgrade policy](upgrading.md#future-upgrades).
 
-## Add site behaviour
+## Add site behavior
 
 - Put preparation scripts in `build.before`, per-TeX processing in
   `build.afterConvert`, and site-wide work in `build.after` or `build.final`.
@@ -99,5 +97,5 @@ to a reviewed commit SHA with the tag in a comment.
 - Commit site-owned CSS and JS with your sources.  Use `site.assets` for
   TeX pages and a custom `index.org` for assets on the index.
   Use the [HTML contract](html-contract.md) when selecting elements.
-  Keep these extensions in the child repository.  See the [public Elisp
+  Keep these extensions in the site's repository.  See the [public Elisp
   API](extending.md) for site hooks.

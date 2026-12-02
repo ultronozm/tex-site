@@ -1,7 +1,7 @@
 # Build and CLI reference
 
-The [composite Action](../action.yml) and the local CLI run the same
-engine against a content directory.  The [starter workflow](../templates/workflow.yml)
+The [GitHub Action](../action.yml) and the local CLI run the same
+build.  The [starter workflow](../templates/workflow.yml)
 checks out full history and grants `contents: write` for the deploy push.
 It groups concurrent runs by deploy branch.
 
@@ -21,15 +21,11 @@ labels.
 
 ### Plan the build
 
-Read `config.json` and the previous build metadata, then run the
-`build.before` hooks.  Eligible notes are tracked root-level `.tex` and
-`.org` files, subject to `exclude` and the reserved `index.org`.
-Preview stages the copied inputs in its temporary checkout.  For each note
-listed in the previous metadata's `documents` array that is no longer
-eligible, the build removes its untracked top-level `STEM.pdf`,
-`STEM.html`, and `STEM.aux`.  Other paths, including `STEM-reader/` and
-tracked files, are preserved.  For snapshots that predate the `documents`
-array, use a fresh build from a clean source checkout to clear old outputs.
+The build reads `config.json` and the previous build metadata, then runs
+the `build.before` hooks.  Eligible notes are tracked root-level `.tex`
+and `.org` files, subject to `exclude` and the reserved `index.org`.
+Preview stages the copied inputs in its temporary checkout.  The build
+[removes old outputs](#remove-old-outputs) before selecting notes.
 
 The plan rebuilds all eligible notes when `--all` is set or when build
 metadata is missing or differs in engine version (from `VERSION`), the
@@ -76,39 +72,57 @@ its inputs with those in the previous preview.  In every mode, the planner
 adds notes named by `--force` or by the before hooks and retries previously
 recorded failed notes that are still eligible.
 
+### Remove old outputs
+
+For each note listed in the previous metadata's `documents` array that is
+no longer eligible, the build removes its untracked top-level `STEM.pdf`,
+`STEM.html` and `STEM.aux`.  Other paths, including `STEM-reader/` and
+tracked files, are preserved.
+
+A fresh build from a clean source checkout clears old outputs from
+snapshots that predate the `documents` array.  In the publishing workflow,
+the composite Action accepts `fresh: true` in its `with` block.  Locally,
+`tex-site build --fresh` uses the same mode.
+
 ### Compile and convert
 
-Remove the aux files of all selected TeX notes first.  Run `latexmk`
-and then Pandoc with Emacs postprocessing, in sorted filename order.
-Strip the layout labels from existing aux files before each compile.
-Retry compile or convert failures once after the first pass.  Then rebuild
-successful notes that import another note through a line-start
-`\externaldocument` declaration if the target succeeded later in the run.
-Repeat this check within each cross-reference pass.  Stop when no importer
-ran before its target in that pass, the successful notes' aux contents
-stabilise, or three cross-reference passes have run. `build.afterConvert`
-runs after each successful TeX compile and conversion.
+The build removes the aux files of all selected TeX notes first.  It runs
+`latexmk` and then Pandoc with Emacs postprocessing, in sorted filename
+order.  Before each compile, it strips the layout labels from existing aux
+files.  The `TEX_SITE_DOCUMENT_TIMEOUT` environment variable sets the
+time limit in seconds for each TeX compile and each TeX-to-HTML conversion.
+The default is 1200 seconds.
 
-If a note still fails, restore its previous PDF and HTML if available,
-or remove those generated outputs if there are no previous copies.  The
-aux file is deleted after the final failed attempt.  Org notes are exported
-after TeX and get a previous HTML page back if export fails.
+The build retries compile or conversion failures once after the first
+pass.  It then rebuilds successful notes that import another note through
+a line-start `\externaldocument` declaration if the target succeeded
+later in the run.  The check repeats within each cross-reference pass and
+stops when no importer ran before its target in that pass, the successful
+notes' aux contents stabilize, or three cross-reference passes have run.
+`build.afterConvert` runs after each successful TeX compile and conversion.
+
+If a TeX note still fails, the build restores its previous PDF and HTML
+if available, or removes those generated outputs if there are no previous
+copies.  It deletes the aux file after the final failed attempt.  The
+build exports Org notes after TeX and restores previous HTML for failed
+exports when available.
 
 ### Finish and check
 
-1. Copy the enabled browser assets to `tex-site/<module>/`.  Copy the
-   default `tex.css` when needed.  A tracked custom `tex.css` takes precedence.
-2. Run `build.after` hooks.  Build `listing.json` and `index.html` using
-   the root `index.org` or the [engine template](../engine/index.org).
-3. Run `build.final` hooks.  Generate the TeX report for missing aux files
-   and dangling cross-references.  Check links to local files and HTML
-   fragments with [check-site-links.py](../engine/check-site-links.py).
+1. The build copies the enabled browser assets to `tex-site/<module>/`
+   and the default `tex.css` when needed.  A tracked custom `tex.css` takes
+   precedence.
+2. The build runs `build.after` hooks, then writes `listing.json` and
+   `index.html` using the root `index.org` or the [engine template](../engine/index.org).
+3. The build runs `build.final` hooks, then generates the TeX report for
+   missing aux files and dangling cross-references.  It checks links to
+   local files and HTML fragments with [check-site-links.py](../engine/check-site-links.py).
    The TeX report is warning-only.  Built-site link issues are warnings by
    default and fail the build with `--strict`.
-4. Write [`tex-site/build.json`](html-contract.md#build-metadata) with the
-   build identity, eligible notes, recorded inputs, and failures.
-   Report the plan, warnings, and failures in the Actions step summary or
-   print the summary locally.
+4. The build writes [`tex-site/build.json`](html-contract.md#build-metadata)
+   with the build identity, eligible notes, recorded inputs, and failures.
+   The plan, warnings and failures appear in the Actions step summary or
+   are printed locally.
 
 ### Deploy the snapshot in CI
 
@@ -119,10 +133,16 @@ out.  It stages tracked changes and force-adds PDFs, HTML, aux files,
 serves the snapshot directly.  It commits changes as
 `Deploy snapshot from <sha>` and force-pushes to `origin` when requested.
 
-The Action deploys when `build` returns 0 (success) or 1 (completed with
-failures).  It then reports the build status.  A fatal error, such as a
-failed before hook, returns 2 and skips deploy.  The snapshot can thus
-contain new files alongside restored outputs for failed notes.
+### Build exit statuses
+
+| Status | Build result | Action | Preview |
+| --- | --- | --- | --- |
+| 0 | Completed successfully | Deploys and reports success | Replaces `_site/` |
+| 1 | Completed with failures | Deploys and reports failure | Replaces `_site/` |
+| 2 or higher | Stopped, for example after a failed `before` hook | Skips deployment | Keeps the previous `_site/` |
+
+A snapshot or preview can contain new files alongside restored outputs
+for failed notes.
 
 ## CLI reference
 
@@ -155,8 +175,8 @@ tex-site deploy [--branch BRANCH] [--push] [--local]
 ```
 
 CI-internal.  Requires `GITHUB_ACTIONS=true` or explicit `--local`.
-Create a snapshot from an in-place build. `--branch BRANCH` names the
-branch, defaulting to `deploy`. `--push` force-pushes it to `origin`.
+Create a snapshot from an in-place build.  `--branch BRANCH` names the
+branch, defaulting to `deploy`.  `--push` force-pushes it to `origin`.
 Without `--push`, the command only updates the local branch.  Run deploy
 from the intended source checkout with a clean index.  It leaves the
 checkout on the snapshot branch.
@@ -167,10 +187,9 @@ checkout on the snapshot branch.
 tex-site preview [--all] [--port PORT]
 ```
 
-Build a local copy from tracked and unignored new files.  Status 0 or 1
-replaces `_site/`.  Status 1 reports note or hook failures.  A stopped
-build (status 2 or higher) keeps the previous preview.
-`--all` rebuilds every eligible note.  It is off by default. `--port PORT`
+Build a local copy from tracked and unignored new files.  See the
+[build exit statuses](#build-exit-statuses) for when the preview updates.
+`--all` rebuilds every eligible note.  It is off by default.  `--port PORT`
 serves the completed site via Python's HTTP server on the given port.
 Without a port the command exits after building.
 
@@ -217,5 +236,5 @@ or a tool check fails.
 | `since` | `auto` | Base for `--since`.  An empty value omits the option. |
 
 The Action reads TeX Live settings from [config.json](config.md#latex),
-installs TeX Live with caching, and installs pandoc 3.12 and Emacs 29.4.
+installs TeX Live with caching, and installs Pandoc 3.12 and Emacs 29.4.
 It runs the CLI from the selected Action checkout.
