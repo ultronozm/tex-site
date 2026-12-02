@@ -1,5 +1,9 @@
 # Work on a tex-site child repository
 
+Read the [design philosophy](philosophy.md) first. The user's notes are
+ordinary LaTeX documents that must keep compiling with plain `pdflatex`.
+Never add web-specific markup to a note. Put site choices in `config.json`.
+
 ## Before setup
 
 - Confirm the GitHub repository name and owner, public or private visibility,

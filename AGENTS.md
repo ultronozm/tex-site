@@ -49,6 +49,10 @@ fi
 - Start every Emacs Lisp file with `;;; -*- lexical-binding: t; -*-` or the
   equivalent file header. Include the cookie in temporary files used for
   loading or evaluation.
+- Content stays plain LaTeX ([design philosophy](docs/philosophy.md)): no
+  feature may require markup that plain `pdflatex` rejects or that only the
+  web uses. Configure features in `config.json` and read standard LaTeX
+  (environments, `\label`, `\ref`, `\externaldocument`).
 - Keep the engine generic and put site-specific behaviour in extensions.
 - Treat changes to the [HTML contract](docs/html-contract.md) as breaking.
   Preserve published artifact paths and configuration compatibility within
