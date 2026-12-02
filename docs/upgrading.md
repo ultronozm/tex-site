@@ -1,111 +1,37 @@
-# Migrate to tex-site v1
+# Upgrading
 
-With the July 2026 layout, you copied tex-site into your repository and
-merged upstream changes.  In v1, your workflow calls tex-site as a GitHub
-Action.
+## Choose a version
 
-## Replace the copied engine
+In `.github/workflows/site.yml`, `ultronozm/tex-site@v1` follows the moving
+major tag: each run uses the latest v1 release.  Use an exact tag such as
+`ultronozm/tex-site@v1.0.0` to pin a release or to roll back to one.  Read
+the [changelog](../CHANGELOG.md) before moving to a new release.
 
-1. Work on your source branch.  Review local edits to the old scripts
-   and workflows.  Save any site behavior you still need as described below.
-2. Remove the copied engine and its two workflows from the source branch.
+tex-site follows semantic versioning.  Releases within v1 keep the
+configuration keys, the [public Elisp API](extending.md), the
+[HTML contract](html-contract.md) and existing output URLs compatible.  A
+change that breaks any of them waits for v2, with upgrade instructions in the
+changelog.  Keep published filenames and labels stable to preserve links
+when you edit notes.
 
-   ```sh
-   git rm --ignore-unmatch -- compile.sh convert.sh make-index.sh tex2html.el
-   git rm --ignore-unmatch -- .github/workflows/build.yml .github/workflows/make-index.yml
-   ```
+## Keep the local checkout in step
 
-3. Copy the [v1 workflow](../templates/workflow.yml) to
-   `.github/workflows/site.yml`.  Keep full-history checkout and
-   `contents: write`.  Adjust the push trigger if your source branch is
-   different from `main`.  Keep the old deploy branch name if Pages
-   already uses it.  See [how to choose a version](#future-upgrades).
-4. Keep your notes, input files, and `config.json`.  Merge the
-   [starter ignore rules](../templates/.gitignore) into your own and
-   replace or update your [AGENTS.md](../templates/AGENTS.md).
-   Keep a custom `index.org` or `tex.css` to continue using it.
-   Remove a stock copy if you want to use the engine's default.
-5. Check the [configuration reference](config.md).  The existing `exclude`,
-   `boxed-environments`, and `site` keys are accepted.  Set
-   `site.githubRepository` and `site.sourceBranch` for history links.
-   Add `latex.texlive.version` set to `"2025"` if you need to keep the
-   old upstream pin.  v1 uses current TeX Live by default.  Keep full
-   shell escape off unless the notes require it.  Enable modules explicitly.
-6. Preview with the [matching CLI](guide.md#preview-locally).  To test
-   deployment before switching the Pages snapshot, dispatch **Publish site**
-   on your migration branch with `deploy_branch` set to `deploy-test`
-   once the new workflow is available on the default branch.  For the live
-   build, merge the source changes, use the normal deploy branch, and
-   check the Actions summary and Pages site.  The first v1 build against
-   a legacy snapshot rebuilds all notes because the old snapshot lacks
-   v1 build metadata.
-
-## Move local converter changes
-
-Put site-only Emacs Lisp in a separate file such as `site.el` and list it
-in `config.json`.
-
-```json
-{
-  "build": {
-    "elisp": ["site.el"]
-  }
-}
-```
-
-Start the file with `;;; -*- lexical-binding: t; -*-`.  Use the
-[public Elisp API](extending.md) to register HTML postprocessing
-functions.  Migrate shell-based steps to
-[build hooks](config.md#shell-hooks), and place browser scripts in the
-repository with `site.assets`.  Use `build.deploy` for any extra
-generated files.  Review the [HTML contract](html-contract.md).
-
-### Update HTML regexes
-
-Statement opening tags now carry `data-tex-kind` and, when available,
-`data-tex-number` after the `class` attribute.  If a site hook previously
-matched Pandoc's HTML with a regex, allow extra attributes between the
-closing quote of `class` and the final `>`.
-
-## Keep existing reader data
-
-See [how to keep existing exercise progress and notes](modules.md#keep-existing-reader-data).
-
-## Check the output
-
-- The index and note artifacts keep their existing paths when the source
-  filenames stay the same.  The same workflow now builds the index before
-  it pushes the snapshot.
-- The snapshot adds `tex-site/build.json` and assets for enabled modules.
-  The build publishes the default `tex.css` when your repository has no
-  stylesheet at its root.
-- TeX HTML gains source metadata, a module config block and statement
-  attributes.  Cross-reference links now use the target's unprefixed labels.
-  Compare representative equations, citations and proof blocks with your
-  previous output, especially if you had local HTML postprocessing.
-- The Actions summary still includes the TeX cross-reference report and now
-  also reports built-site links and anchors.  It reports failed notes even
-  when their previous PDF and HTML can be carried forward.
-
-## Future upgrades
-
-Use the [changelog](../CHANGELOG.md) to review releases.  In
-`.github/workflows/site.yml`, `ultronozm/tex-site@v1` follows the moving
-major tag on the next run.  Use an exact tag such as
-`ultronozm/tex-site@v1.0.0` to pin a release or roll back to one.
-
-Use the same ref for local preview.  If your local clone follows the
-moving `v1` tag, run these commands in the tex-site clone to fetch the
-moved tag and check out the commit it now points to.
+Use the same version for local previews.  If your local clone follows the
+moving `v1` tag, run these commands in the clone to fetch the moved tag and
+check out the commit it now points to:
 
 ```sh
 git fetch --tags --force
 git checkout --detach refs/tags/v1
 ```
 
-Preview the changes, then check the next Actions run and live site.
+## Test an upgrade
 
-tex-site follows semantic versioning.  Releases within v1 preserve
-configuration compatibility and existing output URLs.  Keep published
-filenames and labels stable to preserve links when you edit notes.
-Follow the migration instructions when upgrading to a new major version.
+Preview locally with the new version first.  To test the deploy as well,
+change the version on a branch, push it, and dispatch **Publish site** on
+that branch with `deploy_branch` set to `deploy-test`.  Read the Actions
+summary and look at the `deploy-test` branch; the live site is unaffected.
+Then merge the branch.
+
+A new engine version rebuilds every note once, because the build records
+the engine it used.

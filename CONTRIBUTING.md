@@ -44,4 +44,4 @@ sentence and uses American spelling.
 ## Releases
 
 See the [maintainer release checklist](AGENTS.md#release) and the
-[upgrade guide](docs/upgrading.md#future-upgrades).
+[upgrade guide](docs/upgrading.md#choose-a-version).

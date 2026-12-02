@@ -62,7 +62,7 @@ beside the notes.
   `.github/workflows/site.yml`, `AGENTS.md` and `.gitignore`) and the deploy
   branch.  The LaTeX documents still compile on their own.
 - **The engine is replaceable.**  The site's workflow selects the engine
-  version.  See the [upgrade guide](upgrading.md#future-upgrades).
+  version.  See the [upgrade guide](upgrading.md#choose-a-version).
 
 ## Related tools
 

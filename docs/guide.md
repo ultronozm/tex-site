@@ -1,46 +1,116 @@
 # Set up a tex-site
 
-You can set up and publish your site with a GitHub account and a browser.
-GitHub Actions runs the build tools for you.
+You need a GitHub account and a web browser.  Nothing needs installing:
+GitHub runs the build.
 
-## Create the repository
+## What goes in your repository
 
-Create a GitHub repository for your notes.  These instructions use `main`
-for the source branch.  If you already have files, use the template list
-below to add the missing files and merge changes into existing ones.
+Your repository holds your notes and two small files: a workflow file that
+names a tex-site version, and `config.json`.  tex-site itself is never
+copied into your repository.  On every push, GitHub runs tex-site at the
+named version.  It writes the PDFs, the HTML pages, the index and the
+stylesheets and scripts they need to a separate branch, `deploy`, which
+GitHub Pages serves.  You never edit that branch.
 
-### Use the GitHub web editor
+Upgrading tex-site means changing the version in the workflow file.  With
+`@v1`, as below, you get every compatible release automatically and need
+to change nothing.
 
-Create each file in your repository with **Add file → Create new file**.
-On an empty repository's **Quick setup** screen, use **creating a new file**
-for the first one.  Copy each template from the tex-site ref used by the
-workflow.  [Version and tag details](upgrading.md#future-upgrades)
+## Set up in the browser
 
-| Template | Path in your repository |
-| --- | --- |
-| [workflow.yml](../templates/workflow.yml) | `.github/workflows/site.yml` |
-| [config.json](../templates/config.json) | `config.json` |
-| [AGENTS.md](../templates/AGENTS.md) | `AGENTS.md` |
-| [.gitignore](../templates/.gitignore) | `.gitignore` |
+1. **Create the repository.**  Go to <https://github.com/new>.  Choose a
+   name, for example `notes`.  Select **Public**, tick **Add a README
+   file**, and click **Create repository**.  Everything in the repository
+   will be published; see the [trust model](#trust-model).
+2. **Add the configuration.**  On the repository page, click
+   **Add file → Create new file**.  Name the file `config.json` and paste
+   the text below.  Replace the title with yours, and `OWNER/REPO` with
+   your user name and the repository name, for example `jdoe/notes`.  Click
+   **Commit changes…** and then **Commit changes**.
 
-### Set the site details
+   ```json
+   {
+     "site": {
+       "title": "Number theory notes",
+       "author": "J. Doe",
+       "githubRepository": "OWNER/REPO"
+     }
+   }
+   ```
 
-Add your repository to `config.json` to show GitHub source history links
-on note pages.  Set `sourceBranch` for history links if you use a branch
-other than `main`, and update the push trigger in the workflow to match.
+3. **Add a note.**  Click **Add file → Upload files**, drag in a
+   standalone `.tex` file (see [Write a TeX note](#write-a-tex-note)), and
+   commit.  Upload its images, bibliography and shared preamble the same
+   way.
+4. **Add the workflow.**  Click **Add file → Create new file**.  Type the
+   name `.github/workflows/site.yml`; the slashes create the folders.  Paste
+   the text below and commit.
 
-```json
-{
-  "site": {
-    "title": "Number theory notes",
-    "githubRepository": "OWNER/REPO"
-  }
-}
-```
+   ```yaml
+   name: Publish site
+   on:
+     push:
+       branches: [main]
+     workflow_dispatch:
+       inputs:
+         rebuild_all:
+           description: Rebuild all notes.
+           type: boolean
+           default: false
+         force:
+           description: Space-separated notes to rebuild.
+           type: string
+           default: ''
+         deploy_branch:
+           description: Branch for the generated snapshot.
+           type: string
+           default: deploy
 
-`site.title`, `site.author` and `site.email` fill the header of the default
-index page.  A [custom index.org](#customize-the-index-and-stylesheet) sets
-its own.
+   permissions:
+     contents: write
+
+   concurrency:
+     group: tex-site-${{ inputs.deploy_branch || 'deploy' }}
+
+   jobs:
+     publish:
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/checkout@v4
+           with:
+             fetch-depth: 0
+         - uses: ultronozm/tex-site@v1
+           with:
+             rebuild-all: ${{ inputs.rebuild_all || false }}
+             force: ${{ inputs.force || '' }}
+             deploy-branch: ${{ inputs.deploy_branch || 'deploy' }}
+   ```
+
+5. **Watch the build.**  Open the **Actions** tab.  A run called
+   **Publish site** starts after the commit.  The first run takes several
+   minutes, because it installs TeX; later runs are faster.  Wait for the
+   green check mark.  A red cross means that something failed; see
+   [Troubleshooting](#troubleshooting).
+6. **Turn on GitHub Pages, once.**  Open **Settings → Pages**.  Under
+   **Build and deployment**, set **Source** to **Deploy from a branch**.
+   Under **Branch**, choose `deploy` and `/ (root)`, and click **Save**.
+   The `deploy` branch appears after the first successful run of step 5.
+7. **Open the site.**  After a minute or two, the Pages settings show the
+   address, `https://OWNER.github.io/REPO/`.  The index lists your notes,
+   and each note has an HTML page and a PDF.
+
+From then on, to publish, commit a `.tex` file: upload it, edit it in the
+browser, or push it from your computer.  The site updates a few minutes
+later.
+
+Two optional starter files are useful later: [.gitignore](../templates/.gitignore),
+if you also build on your own computer, and [AGENTS.md](../templates/AGENTS.md),
+instructions for coding agents that work on the repository.
+
+`config.json` accepts more settings, all optional; see the
+[configuration reference](config.md).  If your notes are on a branch other
+than `main`, set `site.sourceBranch` and change `branches: [main]` in the
+workflow.
 
 ## Write a TeX note
 
@@ -140,30 +210,6 @@ and `\externaldocument` imports.  To keep the source published but stop
 generating its note page, add its filename or stem to `exclude`.  See how
 the [build removes old outputs](building.md#remove-old-outputs).
 
-## Push and enable GitHub Pages
-
-Commit your sources and starter files to `main`.  In the browser, use
-**Commit changes**.  From the command line, for the TeX example above, run
-the following from your repository.
-
-```sh
-git add .github/workflows/site.yml config.json AGENTS.md .gitignore parity.tex
-git commit -m "Set up tex-site"
-git push -u origin main
-```
-
-Under **Actions**, select **Publish site** and open the run for your push.
-The workflow installs the build tools, compiles and converts the notes,
-generates the index, checks links, and pushes a snapshot to `deploy`.
-The first run can finish before Pages is enabled.
-
-After the branch exists, open the repository's **Settings → Pages**.
-Under **Build and deployment**, set **Source** to **Deploy from a branch**.
-Under **Branch**, select **deploy** and **/ (root)**, then click **Save**.
-Once Pages publishes, click **Visit site** in the Pages settings.  A
-project site normally uses `https://OWNER.github.io/REPO/`.  A user or
-organization site named `OWNER.github.io` uses `https://OWNER.github.io/`.
-
 ## Trust model
 
 The publishing workflow runs hooks, `build.elisp`, and `latexmk`
@@ -182,25 +228,32 @@ Readers' browsers load MathJax from jsDelivr.  The default index also
 loads jQuery and DataTables from their CDNs.  When the comments module is
 enabled, opening **Discussion** contacts giscus.app.
 
-## Use the command line
+## Set up from the command line
 
-To create the starter files locally, clone your empty repository and put
-a local copy of tex-site alongside it.  Use the same tex-site ref as the
-workflow.
+This replaces steps 2–4 above if you prefer a terminal.  It needs Git and
+Python 3.9 or later, and works the same for a new repository or one that
+already holds notes.
 
 ```sh
-git clone https://github.com/ultronozm/tex-site.git tex-site
+git clone https://github.com/ultronozm/tex-site.git   # tex-site, beside your notes
 git -C tex-site checkout --detach refs/tags/v1
-git clone https://github.com/OWNER/REPO.git notes
+git clone https://github.com/OWNER/REPO.git notes      # your repository
 cd notes
-git branch -m main
 ../tex-site/bin/tex-site init
 ```
 
-Replace `OWNER/REPO` with your repository.  These commands require Git and
-Python 3.9 or later.  `init` stops before writing anything if one of the
-four starter paths already exists.  Then [set the site details](#set-the-site-details)
-and [push and enable GitHub Pages](#push-and-enable-github-pages).
+`init` writes the four starter files: `.github/workflows/site.yml`,
+`config.json`, `.gitignore` and `AGENTS.md`.  It writes nothing if any of
+them already exists.  Edit `config.json` as in step 2, add your notes, and
+push:
+
+```sh
+git add .
+git commit -m "Set up tex-site"
+git push
+```
+
+Then continue with steps 5–7 above.
 
 ## Install local tools
 
@@ -222,7 +275,7 @@ Local builds use Git, Python 3.9 or later, Bash, Perl, TeX Live with
 ## Preview locally
 
 From your repository, use the same tex-site checkout as in the
-[command-line setup](#use-the-command-line).
+[command-line setup](#set-up-from-the-command-line).
 
 ```sh
 ../tex-site/bin/tex-site check
@@ -262,6 +315,16 @@ Modules are off until listed in `config.json`.  Read the
 
 ## Troubleshooting
 
+- **The run fails at "Deploy snapshot" with "Permission denied" or 403.**
+  The workflow may not write to the repository.  Open **Settings → Actions
+  → General**, choose **Read and write permissions** under **Workflow
+  permissions**, click **Save**, and re-run the failed run.
+- **Pages offers no `deploy` branch.**  The first **Publish site** run has
+  not finished successfully yet.  Wait for it, or open it under **Actions**
+  to see what failed.
+- **The site address shows 404.**  Pages takes a minute or two after the
+  first deploy.  Check that **Settings → Pages** publishes `deploy`,
+  folder `/ (root)`.
 - **A red run updated the site.**  Some notes or hooks failed, and the rest
   of the completed build deployed.  Failed notes keep their previous PDF
   and HTML when available.  Open **Actions → Publish site** and read the

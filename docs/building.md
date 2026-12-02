@@ -209,7 +209,7 @@ the site assets.  Use `build` or `preview` for the index and link checks.
 tex-site init
 ```
 
-Copy [starter files](guide.md#use-the-github-web-editor) into a content
+Copy [starter files](guide.md#set-up-in-the-browser) into a content
 directory.  If any target already exists, the command stops before
 copying files.
 

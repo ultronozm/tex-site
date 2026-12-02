@@ -20,23 +20,28 @@ HTML pages only.
 
 ## Quick start
 
-1. Create a GitHub repository for your notes with a `main` branch.
-2. Copy the four starter files in your browser or run `tex-site init`
-   from the repository root with a local copy of tex-site.
-   [Browser setup](docs/guide.md#create-the-repository) or
-   [command-line setup](docs/guide.md#use-the-command-line)
-3. Add a standalone `.tex` or `.org` note at the root.  Set
-   `site.githubRepository` in `config.json` if you want source history links.
-4. Commit to `main` and push.  In **Actions**, open the **Publish site** run.
-   It builds the notes and updates the deploy branch, `deploy`.
-5. In **Settings → Pages**, choose **Deploy from a branch**, select
-   `deploy` and `/ (root)`, and click **Save**.
-6. Open the URL shown in **Settings → Pages** and check the index and a note.
+In a browser, with nothing to install
+([full steps](docs/guide.md#set-up-in-the-browser)):
 
-## Sites built with tex-site
+1. Create a public GitHub repository.
+2. Add `config.json` with your site's title, and one or more `.tex` notes.
+3. Add the workflow file `.github/workflows/site.yml`, copied from
+   [templates/workflow.yml](templates/workflow.yml).
+4. Wait for the **Publish site** run under **Actions** to finish.
+5. In **Settings → Pages**, publish the `deploy` branch, folder `/ (root)`.
 
-- [Math notes](https://ultronozm.github.io/math/)
-- [GRH workbook](https://ultronozm.github.io/grh-workbook/)
+Your repository never contains tex-site's code: the workflow names a
+version, and GitHub runs it on every push.  After setup, publishing is
+committing a `.tex` file.
+
+## Example sites
+
+- [Math notes](https://ultronozm.github.io/math/): a folder of notes and
+  lecture notes.
+- [A Schwartz space for the n-fold cover of SL2](https://ultronozm.github.io/metaplectic-summation/):
+  one paper, with a landing page linking it to a Lean formalization.
+- [GRH via exercises](https://ultronozm.github.io/grh-workbook/): a workbook
+  of about a hundred linked chapters, with exercise tracking.
 
 ## Documentation
 
@@ -47,7 +52,7 @@ HTML pages only.
 - [Build process and CLI](docs/building.md)
 - [Modules](docs/modules.md) and [HTML contract](docs/html-contract.md)
 - [Extend TeX HTML with Emacs Lisp](docs/extending.md)
-- [Migration and upgrades](docs/upgrading.md)
+- [Upgrading](docs/upgrading.md)
 - [Example site](example/README.md)
 - [Contributing](CONTRIBUTING.md)
 - [Engine maintenance](AGENTS.md) and [changelog](CHANGELOG.md)

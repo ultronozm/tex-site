@@ -16,7 +16,7 @@ the [design philosophy](philosophy.md).
 1. Use a tex-site checkout at the same ref as the Action.  From the
    site's repository root, run the following with the path to your copy
    of tex-site.  If starter files exist, merge the relevant
-   [templates](guide.md#use-the-github-web-editor) by hand.
+   [templates](guide.md#set-up-in-the-browser) by hand.
 
    ```sh
    /path/to/tex-site/bin/tex-site init
@@ -51,7 +51,7 @@ the [design philosophy](philosophy.md).
    ```
 
 5. Open **Actions → Publish site**, verify the run and its **Summary**,
-   and inspect the `deploy` snapshot.  [Enable Pages](guide.md#push-and-enable-github-pages)
+   and inspect the `deploy` snapshot.  [Enable Pages](guide.md#set-up-in-the-browser)
    and check that the live index, HTML, and PDF open at the expected URLs.
    If verification is limited to CI, report what you could check there.
 
@@ -62,7 +62,7 @@ available on the default branch, open **Actions → Publish site → Run
 workflow**.  Choose the branch you pushed, set `deploy_branch` to
 `deploy-test`, and click **Run workflow**.  Read the Actions summary for
 planned notes, failures, and link reports, then inspect the `deploy-test`
-snapshot.  See the [migration dry run](upgrading.md#replace-the-copied-engine).
+snapshot.  See the [upgrade dry run](upgrading.md#test-an-upgrade).
 
 ## Maintain
 
@@ -83,7 +83,7 @@ snapshot.  See the [migration dry run](upgrading.md#replace-the-copied-engine).
   Renaming a note breaks its existing URLs.  Renaming a label can break
   links to that fragment and change exercise IDs.
 - For upgrades, read the [changelog](../CHANGELOG.md) and
-  [upgrade policy](upgrading.md#future-upgrades).
+  [upgrade policy](upgrading.md#choose-a-version).
 
 ## Add site behavior
 
