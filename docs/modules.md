@@ -367,6 +367,81 @@ The Action's default TeX Live package list covers these.  When replacing
 needed for the standalone notes, including `latexmk`.  Include `cm-super`
 for scalable fonts on the cover and contents pages.
 
+## Stable tags
+
+Enable permanent citations with `"modules": {"stable-tags": {}}`.  Run
+`tex-site tags assign` to create `tags.tsv`, review the diff, and commit it
+with the notes.  A reader citing `tag/2222.html` can keep that URL when
+chapters or statements are renumbered.  Live pages redirect to the current
+sheet or fragment.  Retired pages keep their URL and show the reason and
+replacement when supplied.  The list at `tags.html` has an anchor for every
+tag, including retired ones.  The module uses no browser storage.
+
+The registry has two to four tab-separated fields.  They are the tag, sheet
+ID, optional LaTeX label, and optional retirement status.  An empty label
+identifies the whole sheet.  Use the filename stem as the sheet ID, or the
+timestamp for a Denote filename starting with `YYYYMMDDTHHMMSS--`.  A Denote
+sheet can change its slug while keeping its sheet ID.  Blank lines and lines
+starting with `#` are ignored.
+
+```text
+2222	introduction
+2223	introduction	sec:rings
+2224	introduction	ex:first	retired -> 2225; replaced by the revised exercise
+2225	introduction	ex:revised
+```
+
+- **Allocate.**  `tex-site tags assign` appends tags in order, preserving the
+  existing bytes.  Each tag uses four characters from `2–9` and `A–Z`
+  with `I` and `O` omitted.  Assignment includes each selected sheet,
+  numbered `\section` with a label, and labeled statement in a configured
+  environment.  Put the literal `\label{...}` immediately after the section
+  title or environment opening and its optional argument.  The chapter
+  badge goes in the page title.  Use `\title` and `\maketitle` for tagged
+  chapters.  Front matter comes first, then collection order, then unlisted
+  sheets by filename.
+- **Retire.**  Keep the original row in place and add `retired` or
+  `retired -> TAG` in the fourth field, optionally followed by
+  `; explanation`.  Commit the retirement with the removal of its target.
+  The replacement must exist and replacement chains must be acyclic.
+  Reusing a retired label for new content requires a fresh tag.
+- **Check.**  `tex-site tags check --since REV` compares with a Git source
+  revision.  Author commands also check against `HEAD` when it exists.
+  Checks reject deleted, reordered, reassigned or duplicate tags, changes
+  to an existing retirement, ambiguous live targets, and vanished live
+  labels.  Missing allocations are warnings.  Use `tags check --strict`
+  to require complete coverage of the allocation scope.
+- **Publish.**  A build also validates against the previous snapshot's
+  source and the requested `--since` revision.  With neither available,
+  it checks the first parent of `HEAD` when one exists.  It rebuilds sheets with
+  changed registry annotations and publishes all registered tags before
+  `build.after`.  To regenerate the tag pages in an already-built checkout,
+  run `tex-site tags render`.  The renderer reads the compiled aux numbers
+  and checks that every live link has a destination and badge in the HTML.
+  Reserve `tags.html` and `tag/TAG.html` for its output.  Builds, renders,
+  checks, and previews leave allocation to the author.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `registry` | `tags.tsv` | Site-relative TSV source. |
+| `assignDocuments` | `["*"]`, or `[]` when either collection selector is set | TeX basename globs eligible for new tags. |
+| `assignParts` | `[]` | Also allocate in matching level-one Org headings.  Uses the chapters collection index, or `index.org`. |
+| `assignChapters` | `[]` | Also allocate in chapters with these exact collection numbers or names, such as `["S1","S2"]`. |
+| `environments` | `["problem","exercise","theorem","proposition","lemma","definition"]` | Statement environments to allocate and describe. |
+| `frontMatter` | `[]` | Basename globs for introductory sheets.  These sort first and use their chapter name directly.  The aux label `chap` supplies the chapter name or number, with the collection number or filename stem as a fallback. |
+| `introductionFile` | Built-in citation instructions | Trusted site-relative HTML fragment between the list heading and table. |
+| `listAssets` | `[]` | Site-relative CSS and JavaScript for `tags.html`, in order. |
+| `stylesheet` | Unset | Additional site-relative stylesheet linked last on the list and tag pages.  Both also link to `tex.css`. |
+| `restorationCommits` | `[]` | Full Git hashes of audited corrections of erroneous retirements.  A historical comparison spanning a listed commit permits only the exact retired/live row pairs in its first-parent diff that Git still attributes to that commit.  Later retirements remain binding. |
+
+Allocation matches the union of `assignDocuments`, `assignParts`, and `assignChapters`.
+Changing that selection leaves all existing registry bindings in force.
+With exercises enabled on a sheet, a tagged exercise gets
+`[TAG, "FILE.tex#label"]` in that order.  When any retired row already owns
+that sheet and label, the new live tag gets `[TAG]`.  Untagged exercises use
+`["FILE.tex#label"]`.  A site hook that explicitly presets the attribute
+keeps precedence.
+
 ## Writing a module
 
 Put a manifest and its assets in `modules/<name>/` in the engine repository.

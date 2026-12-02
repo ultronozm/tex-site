@@ -24,6 +24,7 @@ from tex_site_collection import CollectionError, site_path
 from tex_site_config import ConfigError, MODULES, read_config, warn
 from tex_site_exercises import feedback_options, index_chapter_pages, publish_context
 from tex_site_search import publish_search, search_artifact
+from tex_site_tags import Registry, TagError, check_revisions, render as render_tags
 
 
 INSTALL = Path(__file__).resolve().parent.parent
@@ -624,12 +625,13 @@ def build(args, previous_dir=None, preview_changes=None):
     with build_environment(args.since) as (env, temporary):
         try:
             return build_site(args, previous_dir, preview_changes, env, temporary)
-        except (SiteError, CollectionError, ConfigError, OSError, subprocess.CalledProcessError) as error:
+        except (SiteError, CollectionError, ConfigError, TagError, OSError, subprocess.CalledProcessError) as error:
             append_summary(env, f"## Build stopped\n\n{error}")
             raise
 
 
 def build_site(args, previous_dir, preview_changes, env, temporary):
+    previous_ref = args.previous
     if args.fresh:
         args.previous = ""
         args.all = True
@@ -659,6 +661,20 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
         if changes:
             append_summary(env, "- Warning: " + stale_message(changes))
     protected = source_path_guard(tracked)
+    tags = None
+    if "stable-tags" in config.get("modules", {}):
+        tags = Registry(config, documents)
+        baseline = previous.get("sourceCommit")
+        if args.fresh and (snapshot_ref := git_commit(previous_ref)):
+            snapshot = git("show", f"{snapshot_ref}:./{METADATA}", check=False)
+            baseline = parse_metadata(snapshot.stdout).get("sourceCommit") or previous_ref
+        baseline = baseline or ref or args.since or git_commit("HEAD^")
+        check_revisions(tags, (baseline, args.since, git_commit("HEAD")))
+        tags.check_outputs(protected, documents)
+        for sheet, label in tags.missing():
+            warn(f"untagged {sheet} {label or '(chapter)'}; run tex-site tags assign")
+        old_tags = previous.get("stableTagRows", {})
+        rebuild.extend(tags.changed_sheets(old_tags, tags.annotations()))
     prune_orphans(previous, documents, protected)
     selected = plan(args, config, identity, previous, documents,
                     filter(None, map(str.strip, rebuild)), preview_changes)
@@ -713,6 +729,8 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
 
     problems = []
     default_css = copy_assets(config, previous)
+    if tags is not None:
+        identity["stableTagRows"] = tags.publish_build(old_tags, failures, protected)
     book_macros = None
     if book_target:
         book_macros = temporary / "book-link.org"
@@ -907,6 +925,9 @@ def convert(args):
     if file.parent != Path(".") or file.suffix != ".tex" or not file.is_file():
         raise SiteError("convert expects an existing top-level .tex file")
     config, _ = read_config()
+    if "stable-tags" in config.get("modules", {}):
+        documents = buildable(config, git_paths("ls-files", "-z", "--cached")) | {file.name}
+        check_revisions(Registry(config, documents), (git_commit("HEAD"),))
     with build_environment(None) as (env, _):
         if not compile_tex(file.name, env) or not convert_tex(file.name, env):
             file.with_suffix(".aux").unlink(missing_ok=True)
@@ -990,11 +1011,43 @@ def chapters(args):
     return 0
 
 
+def tags(args):
+    import fcntl
+
+    config, _ = read_config()
+    if "stable-tags" not in config.get("modules", {}):
+        raise SiteError("tags: enable modules.stable-tags in config.json")
+    tracked = git_paths("ls-files", "-z", "--cached")
+    documents = buildable(config, tracked)
+    # Serialize concurrent allocations across the read, history check and atomic rename.
+    directory = os.open(".", os.O_RDONLY)
+    try:
+        assign = args.tags_command == "assign"
+        if assign:
+            fcntl.flock(directory, fcntl.LOCK_EX)
+        registry = Registry(config, documents, create=assign)
+        check_revisions(registry, (args.since, git_commit("HEAD")))
+        if assign:
+            print(f"stable-tags: appended {registry.assign()} tags to {registry.path}")
+        elif args.tags_command == "render":
+            registry.check_outputs(source_path_guard(tracked), documents)
+            render_tags(registry)
+        else:
+            missing = list(registry.missing())
+            for sheet, label in missing:
+                warn(f"untagged {sheet} {label or '(chapter)'}")
+            if args.strict and missing:
+                return 1
+        return 0
+    finally:
+        os.close(directory)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path("."), help="content directory (default: .)")
     commands = parser.add_subparsers(dest="command", required=True)
-    for function in (build, deploy, preview, convert, init, check, chapters):
+    for function in (build, deploy, preview, convert, init, check, chapters, tags):
         command = commands.add_parser(function.__name__, help={
             "build": "build the site in place",
             "deploy": "create a Git snapshot branch (CI-internal)",
@@ -1002,6 +1055,7 @@ def main():
             "convert": "compile and convert one TeX note",
             "init": "create child-site starter files",
             "check": "validate configuration and tool versions",
+            "tags": "check or append permanent citations",
             "chapters": "maintain chapter numbers from the index",
         }[function.__name__])
         command.add_argument("--root", type=Path, default=argparse.SUPPRESS,
@@ -1027,6 +1081,14 @@ def main():
             command.add_argument("--port", type=int, help="serve the completed preview on this port")
         elif function is convert:
             command.add_argument("file", metavar="FILE.tex")
+        elif function is tags:
+            tag_commands = command.add_subparsers(dest="tags_command", required=True)
+            for name in ("check", "assign", "render"):
+                subcommand = tag_commands.add_parser(name)
+                subcommand.add_argument("--root", type=Path, default=argparse.SUPPRESS)
+                subcommand.add_argument("--since", metavar="REV", help="also check the registry at REV")
+                if name == "check":
+                    subcommand.add_argument("--strict", action="store_true", help="fail on untagged items")
         elif function is chapters:
             chapter_commands = command.add_subparsers(dest="chapters_command", required=True)
             for name, description in (
@@ -1040,7 +1102,7 @@ def main():
     try:
         with in_directory(args.root):
             return args.function(args)
-    except (SiteError, CollectionError, ConfigError, OSError, subprocess.CalledProcessError) as error:
+    except (SiteError, CollectionError, ConfigError, TagError, OSError, subprocess.CalledProcessError) as error:
         detail = error.stderr.strip() if getattr(error, "stderr", None) else str(error)
         print(f"tex-site: {detail}", file=sys.stderr)
         return 2
