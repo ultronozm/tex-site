@@ -313,6 +313,13 @@ along with any assets it needs.
 Modules are off until listed in `config.json`.  Read the
 [module guide](modules.md) for exercises, reference previews, and comments.
 
+## Other hosts
+
+GitHub, with Actions and Pages, is the supported route.  The build itself
+does not need GitHub: `tex-site preview` (see [Preview locally](#preview-locally))
+writes a complete static site to `_site/`, which any web server can serve.
+Recipes for other hosts' CI and pages may follow if there is demand.
+
 ## Troubleshooting
 
 - **The run fails at "Deploy snapshot" with "Permission denied" or 403.**
