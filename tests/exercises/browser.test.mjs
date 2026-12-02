@@ -1,0 +1,477 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {chrome, until} from "../../modules/exercises/worker-template/tests/chrome.mjs";
+import {backupKey, ids, instrument, keyFor, names, namespace, root, site, stamp} from "./browser-fixture.mjs";
+
+const progressPanel = ".progress-panel";
+const syncPanel = ".progress-sync:not([hidden])";
+const syncStatus = "[data-sync-status]";
+const problem = i => `[id="pr:${names[i]}"]`;
+const mark = i => problem(i) + " .progress-toggle";
+const edit = i => problem(i) + " .problem-solution > button.solution-written";
+const textarea = i => problem(i) + " textarea";
+const solution = (i, alias = 0) => keyFor("solution", ids[i][alias]);
+const done = (i, alias = 0) => keyFor("done", ids[i][alias]);
+const statement = (i, alias = 0) => keyFor("statement", ids[i][alias]);
+const feedbackKey = (i, alias = 0) => keyFor("feedback", ids[i][alias]);
+const codeKey = namespace + "sync-code";
+const syncedKey = namespace + "synced-at";
+const attemptKey = namespace + "sync-attempt";
+const lastVisitKey = namespace + "last-visit";
+const requireKey = namespace + "require-solution";
+const modeKey = namespace + "reading-mode";
+const sheetPath = new URL("sheet.html", root).pathname;
+const cardKey = keyFor("reading-card", sheetPath);
+const positionKey = keyFor("reading-position", sheetPath);
+const isProgressKey = key => key === requireKey || key === backupKey ||
+  ["done:", "solution:", "statement:", "feedback:", "sync-timestamp:"].some(family => key.startsWith(namespace + family));
+const snapshot = {title: "Test workbook", number: "1", tag: ids[0][0], statement: "An earlier statement."};
+const overflow = {...snapshot, number: "2", tag: ids[1][0], statement: "é".repeat(2048), overflowHash: 1798862790};
+const feedback = {text: "An older review.", hash: "0".repeat(64), model: "test-model", date: "2026-11-27T00:00:00.000Z"};
+const replaced = [{key: solution(0), timestamp: 3, replacedAt: 20, value: "An earlier solution."}];
+const seeded = {
+  [done(0)]: "1", [done(1, 1)]: "1", [done(2)]: "1", [done(2, 1)]: "1",
+  [solution(0)]: "Primary solution.", [solution(1, 1)]: "Solution under the old label.",
+  [solution(2)]: "Preferred solution.", [solution(2, 1)]: "Conflicting solution.",
+  [keyFor("solution", "orphan")]: "Orphan solution.",
+  [statement(0)]: JSON.stringify(snapshot), [statement(1, 1)]: JSON.stringify(overflow),
+  [feedbackKey(0)]: JSON.stringify(feedback), [requireKey]: "1",
+  [lastVisitKey]: JSON.stringify({path: sheetPath, id: "pr:two", label: "Problem 2"}),
+  [modeKey]: "cards", [cardKey]: "pr:two",
+  [syncedKey]: "1795600000000",
+  [attemptKey]: JSON.stringify({time: 1795600000000, failure: "previous failure"}),
+  [stamp(solution(1, 1))]: "15", [stamp(done(3))]: "16",
+  [backupKey]: JSON.stringify(replaced),
+  [namespace + "ai-settings:provider"]: "openai",
+  [namespace + "ai-settings:model:openai"]: "saved-model",
+};
+
+async function openBrowser(t, web) {
+  const browser = await chrome(t, web.route);
+  await browser.init(instrument);
+  return browser;
+}
+
+async function seed(browser, values) {
+  await browser.go(root + "blank.html", "body");
+  await browser.evaluate(`{
+    localStorage.clear();
+    sessionStorage.clear();
+    for (const [key, value] of Object.entries(${JSON.stringify(values)})) localStorage.setItem(key, value);
+    sessionStorage.setItem(${JSON.stringify(positionKey)},
+      JSON.stringify({id: "seed", key: "pr:two", top: 0, open: []}));
+  }`);
+}
+
+const capture = browser => browser.evaluate("Object.fromEntries(Object.entries(localStorage))");
+const calls = browser => browser.evaluate("storageCalls");
+const writeCalls = async browser => (await calls(browser)).filter(([method, key]) =>
+  method !== "getItem" && key.startsWith(namespace));
+const syncNow = async browser => {
+  await browser.click("[data-sync-now]");
+  await until(() => browser.evaluate(`document.querySelector('[data-sync-now]').disabled === false`),
+    "Sync did not settle");
+  assert.match(await browser.text(syncStatus), /^Synced/);
+};
+
+async function sheetState(browser) {
+  const reading = await browser.text(".reading-counter");
+  const count = await browser.text("h1 .progress-count");
+  const pressed = await browser.evaluate("[...document.querySelectorAll('.progress-toggle')].map(button => button.getAttribute('aria-pressed'))");
+  const notes = [];
+  for (let i = 0; i < 3; i++) {
+    await browser.click(edit(i));
+    notes.push(await browser.evaluate(`[
+      document.querySelector(${JSON.stringify(textarea(i))}).value,
+      [...document.querySelector(${JSON.stringify(problem(i))}).querySelectorAll(".solution-statement-change:not([hidden])")]
+        .map(node => node.querySelector("span").textContent)
+    ]`));
+  }
+  await browser.click(problem(0) + ' button[aria-controls^="feedback-menu-"]');
+  await browser.button("Show feedback");
+  return {reading, count, pressed, notes,
+    stale: await browser.text(".feedback-result:not([hidden]) .feedback-meta"),
+    hint: await browser.text(".problem-hint summary")};
+}
+
+async function indexState(browser) {
+  await until(() => browser.evaluate("!document.querySelector('.feedback-settings').hidden"), "Feedback settings did not load");
+  await browser.evaluate("document.querySelector('.progress-orphans').open = true");
+  await until(() => browser.text(".progress-orphan h3"), "Orphan solution did not render");
+  return browser.evaluate(`({
+    count: document.querySelector("a[data-sheet-progress] + .progress-count").textContent,
+    required: document.querySelector("[data-require-solution]").checked,
+    continuation: document.querySelector(".reading-continue a").textContent,
+    orphan: document.querySelector(".progress-orphan").textContent,
+    model: document.querySelector("[data-feedback-model]").value,
+  })`);
+}
+
+test("passive sheet and index visits preserve workbook storage and visible progress", {timeout: 30000}, async t => {
+  const web = site({version: "old"});
+  const browser = await openBrowser(t, web);
+  await browser.init(`if (location.pathname === ${JSON.stringify(sheetPath)}) {
+    history.replaceState({readingCard: {id: "seed", key: "pr:one", top: 0, open: []}}, "");
+  }`);
+  const initial = {...seeded};
+  delete initial[codeKey];
+  await seed(browser, initial);
+  await browser.go(root + "index.html", syncPanel);
+  await browser.click("[data-sync-create]");
+  const code = await until(async () => (await browser.text(syncStatus)).startsWith("Synced") &&
+    await browser.stored(codeKey), "The old client did not establish the matching Worker record");
+  assert.equal(web.writes.length, 1);
+
+  const progress = storage => Object.fromEntries(Object.entries(storage).filter(([key]) => isProgressKey(key)));
+  const syncWrites = [["setItem", attemptKey], ["setItem", syncedKey], ["setItem", attemptKey]];
+  async function checkPassiveWrites(expected) {
+    await until(async () => (await writeCalls(browser)).some(([, key]) => key === syncedKey),
+      "Sync did not run on load");
+    const writes = await writeCalls(browser);
+    assert.deepEqual(writes.filter(([, key]) => isProgressKey(key)), []);
+    assert.deepEqual(progress(await capture(browser)), progress(seeded));
+    assert.deepEqual(writes.sort(), [...expected].sort());
+  }
+  const reads = async () => new Set((await calls(browser)).filter(([op]) => op === "getItem").map(([, key]) => key));
+  const results = {};
+  for (const version of ["old", "new"]) {
+    web.use(version);
+    await seed(browser, {...seeded, [codeKey]: code});
+    await browser.go(root + "sheet.html", ".feedback-menu");
+    await checkPassiveWrites([
+      ["removeItem", positionKey], ["setItem", cardKey],
+      ["setItem", lastVisitKey], ["setItem", lastVisitKey], ["setItem", lastVisitKey], ...syncWrites,
+    ]);
+    assert.equal(await browser.evaluate(`sessionStorage.getItem(${JSON.stringify(positionKey)})`), null);
+    const sheet = await sheetState(browser);
+    const sheetReads = await reads();
+
+    await browser.go(root + "index.html", syncPanel);
+    await checkPassiveWrites(syncWrites);
+    assert.equal(await browser.evaluate(`JSON.parse(sessionStorage.getItem(${JSON.stringify(positionKey)})).key`), "pr:two");
+    assert.match(await browser.text(syncStatus), /^Synced/);
+    const index = await indexState(browser);
+    results[version] = {sheet, index, sheetReads, indexReads: await reads()};
+  }
+
+  assert.equal(web.writes.length, 1, "Identical snapshots need no further PUTs");
+  assert.ok(web.requests.some(([path]) => path.endsWith("tex-site/exercises/feedback.js")));
+  assert.ok(web.requests.some(([path]) => path.endsWith("tex-site/exercises/sync.js")));
+  const {sheet, index, sheetReads, indexReads} = results.new;
+  assert.deepEqual(sheet, results.old.sheet);
+  assert.deepEqual(index, results.old.index);
+  for (const key of sheetReads) assert.ok(results.old.sheetReads.has(key), key);
+  for (const key of indexReads) assert.ok(results.old.indexReads.has(key), key);
+  assert.match(sheet.reading, /^2 \/ /);
+  assert.deepEqual(sheet.pressed, ["true", "true", "true", "false"]);
+  assert.deepEqual(sheet.notes.map(([text]) => text), ["Primary solution.", "Solution under the old label.", "Preferred solution."]);
+  assert.match(sheet.stale, /Written for an earlier version/);
+  assert.equal(index.count, "3/4");
+  assert.equal(index.continuation, "Chapter 1, Problem 2");
+  await browser.click("[data-export-solutions]");
+  const {contents} = await browser.evaluate("downloads.at(-1)");
+  assert.match(contents, /Chapter 1, Problem 1/);
+  assert.doesNotMatch(contents, /its sheet|the lemma/);
+  const getCount = () => web.requests.filter(([path, method]) => path.startsWith("/v1/") && method === "GET").length;
+  const previousGets = getCount();
+  await browser.evaluate('document.dispatchEvent(new Event("visibilitychange"))');
+  await until(() => getCount() > previousGets, "Sync did not run when the index became visible");
+  assert.deepEqual(browser.errors, []);
+});
+
+async function exported(browser) {
+  await browser.click("[data-export]");
+  const {name, contents} = await browser.evaluate("downloads.at(-1)");
+  assert.equal(name, "grh-workbook-progress.json");
+  const backup = JSON.parse(contents);
+  backup.done.sort();
+  return backup;
+}
+
+async function importBackup(browser, backup) {
+  await browser.evaluate(`importBackup(${JSON.stringify(backup)})`);
+  await until(async () => await browser.text(".progress-panel > [role=status]") === "Progress imported.",
+    "Backup import did not complete");
+}
+
+test("offline edits stamp full keys, normalize aliases, and survive rollback and backup exchange",
+  {timeout: 30000}, async t => {
+    const web = site({sync: false});
+    const browser = await openBrowser(t, web);
+    await seed(browser, seeded);
+    await browser.go(root + "sheet.html", mark(2));
+    await browser.click(mark(2));
+    for (const alias of [0, 1]) {
+      assert.equal(await browser.stored(done(2, alias)), null);
+      assert.ok(Number(await browser.stored(stamp(done(2, alias)))) > 0);
+    }
+    await browser.click(mark(2));
+    assert.equal(await browser.stored(done(2)), "1");
+    assert.equal(await browser.stored(done(2, 1)), null);
+    await browser.click(edit(1));
+    await browser.fill(textarea(1), "New client wrote this solution.");
+    assert.equal(await browser.stored(solution(1)), "New client wrote this solution.");
+    assert.equal(await browser.stored(solution(1, 1)), null);
+    assert.ok(Number(await browser.stored(stamp(solution(1)))) > 0);
+    assert.equal(JSON.parse(await browser.stored(statement(1))).tag, ids[1][0]);
+    assert.ok((await writeCalls(browser)).some(([op, key]) => op === "removeItem" && key === statement(1, 1)));
+    assert.ok(Number(await browser.stored(stamp(statement(1, 1)))) > 0);
+    await browser.go(root + "index.html", progressPanel);
+    assert.equal(await browser.evaluate("document.querySelector('.progress-sync')?.hidden ?? true"), true);
+    const backup = await exported(browser);
+    assert.deepEqual(backup.feedback[ids[0][0]], feedback);
+    assert.deepEqual(backup.replacedEntries, replaced);
+    assert.equal(web.requests.some(([path]) => path.startsWith("/v1/")), false);
+
+    web.use("old");
+    await browser.go(root + "sheet.html", mark(2));
+    await browser.click(edit(1));
+    assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(textarea(1))}).value`), "New client wrote this solution.");
+    assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(mark(2))}).getAttribute("aria-pressed")`), "true");
+    await browser.go(root + "index.html", progressPanel);
+    const oldExport = await exported(browser);
+    assert.deepEqual(oldExport, backup);
+    await seed(browser, {[backupKey]: JSON.stringify(replaced)});
+    await browser.go(root + "index.html", progressPanel);
+    await importBackup(browser, backup);
+    const imported = structuredClone(backup);
+    // Workbook v1 import keeps the primary record and clears conflicting aliases.
+    delete imported.solutions[ids[2][1]];
+    assert.deepEqual(await exported(browser), imported);
+
+    web.use("new");
+    await seed(browser, {});
+    await browser.go(root + "index.html", progressPanel);
+    await importBackup(browser, oldExport);
+    assert.deepEqual(await exported(browser), imported);
+    assert.equal(await browser.stored(backupKey), JSON.stringify(replaced));
+    assert.deepEqual(browser.errors, []);
+  });
+
+test("old and new Chrome profiles exchange real ciphertext through the Worker", {timeout: 30000}, async t => {
+  const web = site({version: "old"});
+  const [old, candidate] = await Promise.all([openBrowser(t, web), openBrowser(t, web)]);
+  await seed(old, {
+    [done(0)]: "1", [solution(0)]: "An old-client solution.", [statement(0)]: JSON.stringify(snapshot),
+    [feedbackKey(0)]: JSON.stringify(feedback), [lastVisitKey]: "local only",
+    [namespace + "ai-settings:key:openai"]: "local only",
+  });
+  await old.go(root + "index.html", syncPanel);
+  await old.click("[data-sync-create]");
+  const code = await until(() => old.stored(codeKey), "Old client did not create a code");
+  assert.equal(code.split(" ").length, 6);
+  assert.equal(web.writes.length, 1);
+  const [id] = web.records.keys();
+
+  web.use("new");
+  await seed(candidate, {[solution(0)]: "A conflicting local solution."});
+  await candidate.go(root + "index.html", syncPanel);
+  await candidate.fill("#workbook-sync-code", "  " + code.toUpperCase().replaceAll(" ", "   ") + "  ");
+  await candidate.click('[name="submitCode"]');
+  await until(() => candidate.stored(codeKey), "New client could not open old ciphertext");
+  assert.equal(await candidate.stored(solution(0)), "An old-client solution.");
+  assert.equal(await candidate.stored(feedbackKey(0)), JSON.stringify(feedback));
+  assert.equal(await candidate.stored(statement(0)), JSON.stringify(snapshot));
+  assert.equal(await candidate.stored(lastVisitKey), null);
+  assert.equal(await candidate.stored(namespace + "ai-settings:key:openai"), null);
+  assert.equal(JSON.parse(await candidate.stored(backupKey))[0].value, "A conflicting local solution.");
+
+  await candidate.go(root + "sheet.html", mark(0));
+  await candidate.click(mark(0));
+  await candidate.click(edit(0));
+  await candidate.fill(textarea(0), "A new-client solution.");
+  await candidate.go(root + "index.html", syncPanel);
+  await syncNow(candidate);
+  assert.equal(web.writes.length, 2);
+  assert.equal(web.writes[1][1], id);
+  assert.notEqual(web.writes[1][2], web.writes[0][2]);
+
+  web.use("old");
+  await old.go(root + "index.html", syncPanel);
+  await until(async () => await old.stored(solution(0)) === "A new-client solution.",
+    "Old client could not open new ciphertext");
+  assert.equal(await old.stored(done(0)), null);
+  assert.ok(Number(await old.stored(stamp(done(0)))) > 0);
+  assert.equal(JSON.parse(await old.stored(backupKey))[0].value, "An old-client solution.");
+  await candidate.go(root + "sheet.html", mark(0));
+  await candidate.click(edit(0));
+  assert.equal(await candidate.evaluate(`document.querySelector(${JSON.stringify(textarea(0))}).value`),
+    "A new-client solution.");
+  assert.equal(web.writes.length, 2, "Reading the merged snapshot does not need another PUT");
+  assert.deepEqual([...old.errors, ...candidate.errors], []);
+});
+
+test("new client resolves its nested word list and reproduces the workbook feedback prompt", {timeout: 30000}, async t => {
+  const web = site();
+  const browser = await openBrowser(t, web);
+  await seed(browser, {[solution(0)]: "A solution."});
+  await browser.go(root + "index.html", syncPanel);
+  await browser.click("[data-sync-create]");
+  const code = await until(() => browser.stored(codeKey), "New client did not create a code");
+  assert.equal(code.split(" ").length, 6);
+  await until(() => browser.evaluate("!document.querySelector('.feedback-settings').hidden"), "Feedback settings did not load");
+  assert.equal(await browser.evaluate("document.querySelector('[data-feedback-model]').value"), "claude-sonnet-5-5");
+  await browser.evaluate(`{
+    const provider = document.querySelector('[data-feedback-provider]');
+    provider.value = 'openai';
+    provider.dispatchEvent(new Event('change'));
+  }`);
+  assert.equal(await browser.evaluate("document.querySelector('[data-feedback-model]').value"), "gpt-6.2-sol");
+  assert.ok(web.requests.some(([path]) => path.endsWith("tex-site/exercises/worker/wordlist.txt")));
+
+  async function promptFor(version) {
+    web.use(version);
+    await browser.go(root + "sheet.html", ".feedback-menu");
+    await browser.evaluate(`Object.defineProperty(navigator.clipboard, "write", {value: async items => {
+      window.copiedPrompt = await (await items[0].getType("text/plain")).text();
+    }})`);
+    await browser.click(problem(0) + ' button[aria-controls^="feedback-menu-"]');
+    await browser.button("Copy feedback prompt");
+    return until(() => browser.evaluate("window.copiedPrompt"), "Feedback prompt was not copied");
+  }
+
+  const prompt = await promptFor("new");
+  assert.equal(prompt, await promptFor("old"));
+  assert.match(prompt, /Linked statements\n\nLemma 5 \[lemma\]/);
+  assert.match(prompt, /Chapter 1 \[chap\]\nChapter 1, Test sheet/);
+  assert.doesNotMatch(prompt, /Unrelated prose/);
+  assert.match(prompt, /Reader's solution\n\nA solution\./);
+  assert.deepEqual(browser.errors, []);
+});
+
+test("the default client uses only local state and restores a deliberate reading choice", {timeout: 30000}, async t => {
+  const local = "another-site:";
+  const web = site({sync: false, feedback: false, id: "another-site"});
+  const browser = await openBrowser(t, web);
+  await browser.go(root + "sheet.html", mark(0));
+  assert.deepEqual(await capture(browser), {[local + "last-visit"]: JSON.stringify({path: sheetPath})});
+  await browser.clickTrusted(".problem-hint-link");
+  await until(() => browser.text(".problem-hint-body"), "Hint did not open");
+  await browser.clickTrusted(".reading-toggle");
+  await until(() => browser.stored(local + "reading-mode"), "Reading mode was not saved");
+  assert.equal(await browser.stored(local + "reading-mode"), "cards");
+  await browser.clickTrusted(mark(0));
+  const key = local + "done:" + ids[0][0];
+  assert.equal(await browser.stored(key), "1");
+  assert.ok(Number(await browser.stored(local + "sync-timestamp:" + key)) > 0);
+  assert.match(await browser.stored(local + "last-visit"), /pr:one/);
+  await browser.go(root + "index.html", progressPanel);
+  assert.equal(await browser.evaluate("document.querySelector('.reading-continue a').hash"), "#pr%3Aone");
+  assert.equal(await browser.text("a[data-sheet-progress] + .progress-count"), "1/4");
+  assert.equal(web.requests.some(([path]) => /\/v1\/|\/(sync|feedback)\.js$/.test(path)), false);
+  assert.deepEqual(browser.errors, []);
+});
+
+test("index, reading cards, and hint controls can be configured independently", {timeout: 30000}, async t => {
+  const web = site({sync: false, feedback: false, options: {indexPanel: false, readingCards: false}});
+  const browser = await openBrowser(t, web);
+  await seed(browser, {[done(0)]: "1"});
+  await browser.go(root + "sheet.html", ".problem-hint-link");
+  assert.equal(await browser.evaluate("document.querySelector('.reading-toggle')"), null);
+  await browser.go(root + "index.html", "a[data-sheet-progress] + .progress-count");
+  assert.equal(await browser.evaluate("document.querySelector('.progress-panel')"), null);
+  assert.equal(await browser.text("a[data-sheet-progress] + .progress-count"), "1/4");
+
+  const noHints = site({sync: false, feedback: false, options: {hints: false}});
+  const reader = await openBrowser(t, noHints);
+  await reader.go(root + "sheet.html", ".reading-toggle");
+  assert.equal(await reader.evaluate("document.querySelector('.problem-hint-link')"), null);
+  await reader.clickTrusted(".reading-toggle");
+  assert.equal(await reader.evaluate("Boolean(document.querySelector('.reading-card #hints'))"), true);
+  assert.deepEqual([...browser.errors, ...reader.errors], []);
+});
+
+test("the Overview exclusions preserve whole-page navigation and last visits", {timeout: 30000}, async t => {
+  const web = site({sync: false, feedback: false, overview: true});
+  const browser = await openBrowser(t, web);
+  const visit = i => ({path: sheetPath, id: `pr:${names[i]}`, label: `Problem ${i + 1}`});
+  for (const version of ["old", "new"]) {
+    web.use(version);
+    await seed(browser, seeded);
+    await browser.go(root + "sheet.html#pr:one", mark(0));
+    assert.equal(await browser.evaluate("document.querySelector('.reading-toggle, .problem-hint-link')"), null);
+    assert.deepEqual(JSON.parse(await browser.stored(lastVisitKey)), visit(0));
+    await browser.evaluate(`{
+      localStorage.removeItem(${JSON.stringify(lastVisitKey)});
+      window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
+    }`);
+    assert.deepEqual(JSON.parse(await browser.stored(lastVisitKey)), visit(0));
+    await browser.evaluate('location.hash = "#pr:three"');
+    await until(async () => JSON.parse(await browser.stored(lastVisitKey))?.id === visit(2).id, "Hash visit was not saved");
+    assert.deepEqual(JSON.parse(await browser.stored(lastVisitKey)), visit(2));
+    assert.equal(await browser.stored(cardKey), seeded[cardKey]);
+  }
+  assert.deepEqual(browser.errors, []);
+});
+
+test("the paginated default index counts links and keeps off-page destinations", {timeout: 30000}, async t => {
+  const web = site({sync: false, feedback: false, table: true});
+  const browser = await openBrowser(t, web);
+  await seed(browser, {
+    [done(0)]: "1",
+    [solution(0)]: "A saved solution.",
+    [lastVisitKey]: seeded[lastVisitKey],
+  });
+  await browser.go(root + "index.html", progressPanel);
+  await browser.evaluate(`{
+    const sheet = document.createElement("a");
+    sheet.href = "sheet.html";
+    sheet.textContent = "1. Test sheet";
+    sheet.dataset.sheetProgress = JSON.stringify(${JSON.stringify(ids)});
+    sheet.dataset.sheetProblems = JSON.stringify(${JSON.stringify(names.map((name, i) =>
+      ["pr:" + name, "Problem " + (i + 1)]))});
+    window.row = document.createElement("tr");
+    row.insertCell().append(sheet.cloneNode(true));
+    document.querySelector("tbody").append(row);
+    document.dispatchEvent(new CustomEvent("tex-site-index-links", {detail: [sheet]}));
+  }`);
+  await until(() => browser.text("td .progress-count"), "The index did not count the dynamic link");
+  assert.equal(await browser.text("td .progress-count"), "1/4");
+  assert.equal(await browser.evaluate("document.querySelector('.progress-orphans').hidden"), true);
+  await browser.evaluate("row.remove()");
+  assert.match(await browser.text(".reading-continue a"), /Chapter 1, Problem 2/);
+  await browser.evaluate("document.querySelector('tbody').append(row)");
+  assert.equal(await browser.evaluate("row.querySelectorAll('.progress-count').length"), 1);
+  assert.deepEqual(browser.errors, []);
+});
+
+test("changes refresh another open editor and a full store keeps the saved value", {timeout: 30000}, async t => {
+  const web = site({sync: false, feedback: false});
+  const first = await openBrowser(t, web);
+  await seed(first, {[solution(0)]: "Original text"});
+  const second = await first.newTab();
+  await Promise.all([
+    first.go(root + "sheet.html", edit(0)),
+    second.go(root + "sheet.html", edit(0)),
+  ]);
+  await first.click(edit(0));
+  await second.click(edit(0));
+  await first.fill(textarea(0), "Updated in the first tab");
+  const inSecond = () => second.evaluate(`document.querySelector(${JSON.stringify(textarea(0))}).value`);
+  await until(async () => await inSecond() === "Updated in the first tab", "Other tab did not refresh");
+
+  await first.evaluate(`{
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === ${JSON.stringify(solution(0))}) throw new DOMException("Full", "QuotaExceededError");
+      return setItem.call(this, key, value);
+    };
+  }`);
+  await first.fill(textarea(0), "Unsaved");
+  assert.equal(await first.stored(solution(0)), "Updated in the first tab");
+  assert.equal(await first.text(problem(0) + " .solution-actions .solution-status"), "Could not save in this browser.");
+  assert.equal(await inSecond(), "Updated in the first tab");
+  assert.deepEqual([...first.errors, ...second.errors], []);
+});
+
+test("reading cards remain available when storage access is denied", {timeout: 30000}, async t => {
+  const browser = await openBrowser(t, site({sync: false, feedback: false}));
+  await browser.init(`Object.defineProperty(window, "localStorage", {
+    get() { throw new DOMException("Denied", "SecurityError"); },
+  });`);
+  await browser.go(root + "sheet.html", ".reading-toggle");
+  assert.equal(await browser.evaluate("document.querySelector('.progress-toggle')"), null);
+  await browser.clickTrusted(".reading-toggle");
+  assert.equal(await browser.evaluate("document.body.hasAttribute('data-reading-cards')"), true);
+  assert.deepEqual(browser.errors, []);
+});

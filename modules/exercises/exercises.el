@@ -31,3 +31,83 @@
                 (forward-char)))))))))
 
 (add-hook 'tex2html-postprocess-html-functions #'tex2html-exercises-annotate)
+
+(defun tex2html-exercises--mark-exclusions (_auxfile)
+  "Set page-level switches for features that exclude the current sheet."
+  (let ((options (gethash "exercises" tex2html-active-modules))
+        (case-fold-search nil))
+    (dolist (feature '(("hints" . "hints") ("readingCards" . "reading-cards")))
+      (let ((setting (gethash (car feature) options)))
+        (when (and (hash-table-p setting)
+                   (seq-some (lambda (pattern)
+                               (string-match-p (wildcard-to-regexp pattern) tex2html-source-file))
+                             (gethash "exclude" setting)))
+          (tex2html-insert-head "<meta name=\"tex-site:exercises-no-" (cdr feature) "\">\n"))))))
+
+(add-hook 'tex2html-postprocess-html-functions #'tex2html-exercises--mark-exclusions)
+
+(defun tex2html-exercises--sheet (page)
+  "Return (PROGRESS . DESTINATIONS) for an opted-in local PAGE."
+  (when (and (string-match-p "\\`[^/]+\\.html\\'" page)
+             (file-readable-p page))
+    (with-temp-buffer
+      (insert-file-contents page)
+      (let* ((case-fold-search nil)
+             (options (gethash "exercises" tex2html-active-modules))
+             (patterns (gethash "documents" options))
+             progress destinations)
+        (goto-char (point-min))
+        (when (and (re-search-forward "<meta name=\"tex-site:source\" content=\"\\([^\"]+\\)\"" nil t)
+                   (let ((source (xml-substitute-special (match-string 1))))
+                     (seq-some (lambda (pattern)
+                                 (string-match-p (wildcard-to-regexp pattern) source))
+                               patterns)))
+          (while (re-search-forward "<div\\b[^>]*>" nil t)
+            (let* ((tag (match-string 0))
+                   (id (tex2html-html-attribute "id" tag))
+                   (ids (tex2html-html-attribute "data-progress-ids" tag)))
+              (when (and id ids
+                         (looking-at (concat "[[:space:]]*"
+                                             "\\(?:<a\\b[^>]*>[^<]*</a>[[:space:]]*\\)?"
+                                             "<p>[[:space:]]*<strong>\\([^<]+\\)</strong>")))
+                (let ((heading (match-string 1)))
+                  (push (json-parse-string (xml-substitute-special ids)) progress)
+                  (push (vector (xml-substitute-special id)
+                                (xml-substitute-special heading))
+                        destinations))))))
+        (when progress
+          (cons (vconcat (nreverse progress)) (vconcat (nreverse destinations))))))))
+
+(defun tex2html-exercises--listing-entry (entry)
+  "Add progress and problem destinations to the index listing ENTRY."
+  (if-let* (((equal (alist-get 'type entry) "tex"))
+            (sheet (tex2html-exercises--sheet (concat (alist-get 'file entry) ".html"))))
+      (append entry `((sheetProgress . ,(car sheet)) (sheetProblems . ,(cdr sheet))))
+    entry))
+
+(defun tex2html-exercises-index-annotate ()
+  "Add progress data to every index link to an opted-in built sheet."
+  (let ((sheets (make-hash-table :test 'equal))
+        (json-encoding-pretty-print nil))
+    (goto-char (point-min))
+    (while (re-search-forward "<a\\b[^>]*>" nil t)
+      (let* ((tag (match-string 0))
+             (href (tex2html-html-attribute "href" tag)))
+        (when (and href (not (tex2html-html-attribute "data-sheet-progress" tag)))
+          (let* ((path (car (split-string (xml-substitute-special href) "[?#]")))
+                 (page (string-remove-prefix "./"
+                                             (decode-coding-string (url-unhex-string path) 'utf-8)))
+                 (sheet (gethash page sheets 'unread)))
+            (when (eq sheet 'unread)
+              (setq sheet (unless (string-match-p "[:\\\\]" page)
+                            (tex2html-exercises--sheet page)))
+              (puthash page sheet sheets))
+            (when sheet
+              (backward-char)
+              (insert " data-sheet-progress=\"" (xml-escape-string (json-encode (car sheet)))
+                      "\" data-sheet-problems=\"" (xml-escape-string (json-encode (cdr sheet))) "\"")
+              (forward-char))))))))
+
+(when (and tex2html-active-modules (not tex2html-source-file))
+  (add-hook 'tex2html-index-listing-entry-functions #'tex2html-exercises--listing-entry)
+  (add-hook 'tex2html-index-postprocess-html-functions #'tex2html-exercises-index-annotate))

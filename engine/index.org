@@ -52,20 +52,30 @@ $(document).ready(function() {
             return response.json();
         })
         .then(data => {
+            const sheetLinks = [];
             data.forEach(item => {
                 const source = item.source || `${item.file}.tex`;
                 const fileLinks = item.pdf
                     ? `<a href="${source}">${item.type || 'tex'}</a> <a href="${item.pdf}">pdf</a>`
                     : `<a href="${source}">${item.type || 'source'}</a>`;
+                const link = document.createElement('a');
+                link.href = encodeURIComponent(item.file) + '.html';
+                link.textContent = item.title;
+                if (item.sheetProgress) {
+                    link.dataset.sheetProgress = JSON.stringify(item.sheetProgress);
+                    link.dataset.sheetProblems = JSON.stringify(item.sheetProblems);
+                    sheetLinks.push(link);
+                }
                 table.row.add([
-		    `<a href="${item.file}.html">${item.title}</a>`,
+                    link.outerHTML,
                     item.abstract,
                     item.dateCreated,
                     item.dateModified,
                     fileLinks
-		    ]);
+                ]);
             });
             table.draw();
+            document.dispatchEvent(new CustomEvent('tex-site-index-links', {detail: sheetLinks}));
         })
         .catch(e => {
             console.log('There was a problem with the fetch operation: ' + e.message);

@@ -27,3 +27,4 @@ tex-site/
 _site/
 .tex-site-preview*
 __pycache__/
+/tests/fixtures/basic/exercises.txt

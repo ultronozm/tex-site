@@ -17,59 +17,101 @@ rename the repository or change its title.
 
 ## Exercises
 
-Exercises add a completion toggle, a notes editor with live preview, and a
-page-level count and progress panel.  Choose **Save note** to save an edit.  Saving
-an empty note deletes it.  The preview supports paragraphs, emphasis, strong
-emphasis, inline and fenced code, single-level lists, and inline TeX delimited
-by `$...$` or `\(...\)`.  The page's MathJax 3 typesets formulas when available.
-The editor displays a notice if the exercise statement has changed since the
-saved note.
+Exercises add completion toggles, an autosaving solution editor with a live
+Markdown and TeX preview, and sheet and index counts.  The editor shows the
+earlier statement when it has changed since the solution was written.  The
+index also offers **Continue**, JSON backup and import, Markdown export, and
+recovery of solutions whose exercises no longer appear in the collection.
 
 ```json
 {
-  "site": {"id": "my-exercises"},
+  "site": {"id": "my-exercises", "title": "My exercises"},
   "modules": {
-    "exercises": {
-      "documents": ["sample.tex"],
-      "environments": ["exercise", "problem"]
-    }
+    "exercises": {"documents": ["*"]}
   }
 }
 ```
 
-- `documents` is a required, nonempty list of document globs.  Use `["*"]` to opt
-  all documents in.
-- `environments` lists the TeX environments to treat as exercises.  Label
-  each exercise to give it a stable progress ID such as `parity.tex#ex:sum`.
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `documents` | Required | Nonempty list of TeX basename globs.  Use `["*"]` for all sheets or `["sample.tex"]` for one sheet. |
+| `environments` | `["problem", "exercise"]` | TeX environments to track.  Give each exercise a stable LaTeX label. |
+| `hints` | `true` | Add a hint disclosure to each problem referenced by a description-list item in `\section*{Hints}`.  Use `\item[\ref{LABEL}]` for the item term.  Accepts `true`, `false`, or an exclusion object. |
+| `readingCards` | `true` | Offer a one-at-a-time view that groups each exercise with the preceding exposition.  Accepts `true`, `false`, or an exclusion object. |
+| `indexPanel` | `true` | Generate **Your progress…** on the index, including backup, feedback settings, and sync controls as applicable.  Index links still show counts when the panel is disabled. |
+| `sync.endpoint` | Unset | URL of the site's independently deployed sync Worker. |
+| `feedback.providers` | `[]` | Enable feedback and copy-prompt controls using `"anthropic"`, `"openai"`, or both.  The first is the default for a new reader. |
+| `feedback.models` | `claude-sonnet-5-5`, `gpt-6.2-sol` | Override the default model ID for each enabled provider, using the provider name as the key.  Readers can choose their own model in the index settings. |
+| `feedback.preamble` | Uses `site.title` | Opening text for the prompt.  The site ID is used when the title is absent. |
+| `feedback.instruction` | Brief solution review | Instructions after the reader's solution.  The client appends its math delimiter instruction. |
 
-Progress is local to the browser profile and origin.  Toggles and note edits
-use the first ID in `data-progress-ids` for new writes, with later IDs serving
-as aliases for existing progress.  A new completion uses `${site.id}:done:${id}` with value
-`"1"`.  Notes are raw text under `${site.id}:solution:${id}`.  The accompanying
-`${site.id}:statement:${id}` record stores JSON with `title`, `number`, `tag`,
-and `statement`.  New snapshots leave `tag` empty.  For statements over 4,096
-UTF-8 bytes the record stores an excerpt and an `overflowHash` of the full,
-whitespace-normalized statement.
+Use `{"exclude": ["*--overview__workbook.tex"]}` for `readingCards` or
+`hints` to turn off that feature for matching TeX basenames.  The globs are
+case-sensitive and use the same syntax as `documents`.  Sheets with reading
+cards disabled still record the current exercise from the URL fragment for
+the index's **Continue** link.
 
-The progress panel exports this site's completion, notes, and associated
-snapshots as a local JSON file.  Import validates the file, adds completed IDs,
-and replaces notes and their snapshots for IDs present in the file.  Other
-records are kept.  **Clear this page** asks for confirmation, then removes all
-saved records for the exercises on that page, including aliases.
+### Reader storage and backups
 
-The module works offline and keeps notes in the browser.  The page's MathJax
-may load its usual font assets.  Browser storage can be read by scripts on the
-same origin.  Exports contain the reader's notes and statement excerpts, so
-anyone with a copy can read them.  Exercise controls are hidden if
-`localStorage` is unavailable and when printing.
+**Never change `site.id` once readers have saved progress.**  Keep the origin,
+site path, and the original ordered IDs when migrating an existing workbook.
+By default, an ID is `FILE.tex#label`.  A site hook can preset
+`data-progress-ids`.  When reading solutions, the first nonempty value wins.
+Edits write to the first ID and clear aliases.  Unmarking clears the
+completion for every ID in the array.
 
-### Keep existing reader data
+Progress stays in the browser by default.  Under the `SITE-ID:` prefix,
+local storage holds marks, solutions, saved statement excerpts, feedback,
+the require-solution setting, and timestamps for edits and deletions.  A
+timestamp key is `SITE-ID:sync-timestamp:` followed by the full progress key.
+Statement excerpts are capped at 4,096 UTF-8 bytes.  Longer statements also
+store a hash of the full statement.  The reading mode, last visit, and
+selected card stay on the device.  Session storage can restore the position
+within a card on reload.  Opening a sheet records the last visit and restores
+the selected card.  When a reader has a sync code, sync starts automatically
+on page load.
 
-On the same origin, keep `site.id` equal to the existing storage
-namespace and keep the old exercise IDs.  If an ID changes, preserve
-the old one as an alias in `data-progress-ids`.  When moving to a new
-origin or storage namespace, readers can export their progress and notes
-before the move and import the JSON afterwards.
+JSON backups contain marks, solutions, snapshots, feedback, and any local
+history of records replaced by sync.  Import adds marks and restores the
+first available solution and feedback per exercise, plus orphan records and
+replacement history.  The original workbook client exports replacement
+history and leaves its existing history in place during import.  Markdown
+and JSON exports contain readable solution text.  Scripts on the same
+origin can access browser storage.
+
+### Sync setup
+
+With sync enabled and a reader connected, the browser sends encrypted
+snapshots to the site's own Worker.  Snapshots contain marks, solutions,
+statement excerpts, feedback, and the require-solution setting.  The sync
+code, reading position, provider keys, and history of replaced records stay
+on-device.  The Worker receives an opaque identifier, ciphertext, and HTTP
+request metadata.  Anyone with the six-word code can read or change the
+corresponding progress.
+
+Deploy [the Worker template](../modules/exercises/worker-template/README.md)
+yourself and set `sync.endpoint` to its URL.  A build publishes the browser
+client and licensed word list under `tex-site/exercises/`.  For an existing
+Worker, keep its URL, allowed origin, KV binding, and namespace.  The
+client uses the existing `/v1/` wire format and the literal
+`grh-sync-id:` and `grh-sync-key` cryptographic domain separators.  KV is
+eventually consistent.  It expires records after about one year of
+inactivity, and each encrypted snapshot is limited to 256 KiB.
+
+### Feedback setup
+
+With one or more providers enabled, the build publishes a public companion
+`STEM.txt` for each opted-in sheet with labeled exercises.  This file
+contains comment-stripped TeX, notation definitions, and markers identifying
+where each exercise ends.  Reserve that output filename for the build.
+
+Copying a prompt is a local action.  When the reader requests individual or
+batch feedback, the browser sends the relevant sheet text, linked statements,
+and solution directly to the chosen AI provider with the reader's own API
+key.  Replies are saved with the solution hash, model, and date.  API keys
+stay in session storage unless the reader chooses **Remember on this
+device**.  They are excluded from backups and synced snapshots.  Supply
+only public prompt text and model IDs in site configuration.
 
 ## Reference previews
 
@@ -181,15 +223,16 @@ Put a manifest and its assets in `modules/<name>/` in the engine repository.
 | --- | --- | --- |
 | `name` | String | Module name, matching its directory and key in the site's `modules` object |
 | `description` | String | Short description |
-| `assets` | Array of strings | CSS and JavaScript filenames relative to the module directory |
+| `assets` | Array of strings | CSS and JavaScript filenames to copy and inject, relative to the module directory |
+| `files` | Optional array of strings | Additional files to copy at the same relative paths, such as dynamic imports and data files |
 | `elisp` | Optional string | Emacs Lisp filename relative to the module directory |
 | `requiresDocuments` | Optional boolean | With `true`, require a `documents` list and activate only on matching pages |
 | `index` | Optional boolean | With `true`, inject the enabled module's assets and options into `index.html`. |
-| `options` | Optional object | Module-specific keys accepted by the CLI, with types `"string"` or `"strings"` (an array of strings).  Browser modules get `documents` automatically. |
+| `options` | Optional object | Module-specific keys accepted by the CLI, with types `"string"`, `"strings"` (an array of strings), `"boolean"`, or a nested options object.  Browser modules get `documents` automatically. |
 
 The CLI and converter discover modules from these manifests.  The build copies enabled assets to
 `tex-site/<name>/`.  The converter injects their relative URLs and one JSON
-block containing the site ID and options for the modules active on that page.
+block containing the site ID, configured title, and options for the modules active on that page.
 After the index export, the converter injects the page-relative URLs and
 configuration for enabled modules whose manifests set `"index": true`.  The
 `documents` globs govern TeX pages.

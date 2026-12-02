@@ -8,14 +8,14 @@ python3 -m http.server
 
 Open `http://localhost:8000/tests/modules/demo.html` in a browser.
 
-1. Toggle completion with the mouse or keyboard.  The count should update from
-   `0 of 2 done` to `1 of 2 done`.  Open **Notes / solution**, enter
-   `**Even** because $2(a+b)$ is a multiple of two.`, and choose **Save
-   note**.  Reload to check that the note and completion persist.
-2. Open **Exercise progress**, export a backup, clear the page, and import the
-   backup.  Confirm that the note and completion return.  To check the
-   statement-change notice, edit the first exercise's statement in the HTML
-   file after saving a note and reload.
+1. Toggle completion with the mouse or keyboard.  Marking one exercise
+   should show `1 of 2 done`.  Choose **Write solution** and enter
+   `**Even** because $2(a+b)$ is a multiple of two.`  The editor saves as you
+   type.  Choose **Done** and reload to check that the solution and completion
+   persist.
+2. Choose **One at a time** to navigate the two exercises with reading cards.
+   Edit the first exercise's statement in the HTML and reload.  Open its saved
+   solution to check the statement-change notice.
 3. Hover over the references or Tab to them.  Try the same-page theorem
    and the same-origin HTML link, then press Escape to dismiss the preview.
 4. The **Discussion** disclosure should start closed and show the host in its
@@ -27,4 +27,4 @@ already have a local MathJax 3 distribution, make its `es5` directory available
 at `tests/modules/mathjax/` and open `demo.html?mathjax`.  Keep that local copy
 out of version control.
 
-Run the pure-function tests with `node --test tests/modules/exercises.test.js`.
+See [the exercises tests](../exercises/README.md) for automated coverage.

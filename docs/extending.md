@@ -24,7 +24,9 @@ configuration block and module assets, followed by `site.assets`.
 
 The index loads site Elisp before export and uses
 `tex2html-index-export-options`, an additional Org HTML export options
-plist.  The TeX HTML hook runs only during TeX conversion.
+plist.  Modules that opt into the index can add fields to listing entries and
+can annotate the exported index with the hooks below.  The TeX HTML hook
+runs only during TeX conversion.
 
 ## Public v1 API
 
@@ -35,8 +37,10 @@ plist.  The TeX HTML hook runs only during TeX conversion.
 | `(tex2html-label-number-hash-table AUX-FILE)` | Read LaTeX labels and their printed numbers as string-to-string entries in an `equal` hash table.  A missing or unreadable aux file yields an empty table. |
 | `(tex2html-config-get KEYS &optional DEFAULT DIRECTORY)` | Look up a list of string keys in `config.json` in `DIRECTORY` or the current directory.  Return `DEFAULT` for a missing or nil value.  JSON objects and arrays are returned as alists and lists. |
 | `tex2html-source-file` | The TeX source basename, including `.tex`, bound during file postprocessing. |
-| `tex2html-active-modules` | Hash table mapping module names to JSON options for the current TeX page.  Treat it as read-only.  Objects are hash tables and arrays are vectors. |
+| `tex2html-active-modules` | Hash table mapping module names to JSON options for the current TeX page or index.  Treat it as read-only.  Objects are hash tables and arrays are vectors. |
 | `tex2html-postprocess-html-functions` | TeX HTML hook with the calling convention and order described above. |
+| `tex2html-index-listing-entry-functions` | Functions that receive a listing entry alist and return the updated alist.  Each entry includes a `source` filename. |
+| `tex2html-index-postprocess-html-functions` | Hook run with the exported index HTML as the current buffer, before asset injection. |
 | `tex2html-index-export-options` | Additional Org export options for the index, bound during index generation. |
 
 These functions, variables, and hook contracts are stable within v1.

@@ -5,7 +5,6 @@ import argparse
 from contextlib import contextmanager
 import filecmp
 from fnmatch import fnmatchcase
-from functools import partial
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -22,6 +21,7 @@ import unicodedata
 from tex_site_chapters import chapter_changes, chapters_output, stale_message, write_changes
 from tex_site_collection import CollectionError, site_path
 from tex_site_config import ConfigError, MODULES, read_config, warn
+from tex_site_exercises import feedback_options, publish_context
 
 
 INSTALL = Path(__file__).resolve().parent.parent
@@ -125,7 +125,13 @@ def carry_forward(ref, previous_dir, protected):
         source = ref
     else:
         return
-    selected = sorted(file for file in files if is_carried(file) and not protected(file)
+    if use_preview:
+        metadata = read_metadata(previous_dir / METADATA)
+    else:
+        raw = git("show", f"{ref}:{METADATA}", check=False)
+        metadata = parse_metadata(raw.stdout)
+    contexts = context_paths(metadata)
+    selected = sorted(file for file in files if is_carried(file, contexts) and not protected(file)
                       and not file.is_dir()
                       and all(not parent.is_symlink() and not parent.is_file()
                               for parent in file.parents))
@@ -143,8 +149,17 @@ def carry_forward(ref, previous_dir, protected):
     print(f"Carried forward {len(pdfs)} top-level PDFs from {source}.")
 
 
-def is_carried(file):
-    return file.suffix in ARTIFACT_SUFFIXES or file in (Path("listing.json"), METADATA)
+def context_paths(metadata):
+    names = metadata.get("exerciseContexts", [])
+    if not isinstance(names, list):
+        return set()
+    return {Path(name) for name in names if isinstance(name, str) and Path(name).parent == Path(".")
+            and Path(name).suffix == ".txt"}
+
+
+def is_carried(file, contexts=()):
+    return (file.suffix in ARTIFACT_SUFFIXES or file in (Path("listing.json"), METADATA)
+            or file in contexts)
 
 
 def prune_orphans(previous, documents, protected):
@@ -164,12 +179,14 @@ def prune_orphans(previous, documents, protected):
                 artifact.unlink()
 
 
-def restore_previous(document, ref, previous_dir, protected):
+def restore_previous(document, ref, previous_dir, protected, contexts=()):
     """Restore publishable outputs on final failure without reviving old aux."""
     path = Path(document)
     suffixes = (".html",)
     if path.suffix == ".tex":
         suffixes += (".pdf",)
+        if path.with_suffix(".txt") in contexts:
+            suffixes += (".txt",)
     for suffix in suffixes:
         artifact = path.with_suffix(suffix)
         if protected(artifact) or artifact.is_dir():
@@ -249,11 +266,18 @@ def last_deployed_source(previous):
     return None
 
 
+def parse_metadata(raw):
+    try:
+        value = json.loads(raw)
+        return value if isinstance(value, dict) else {}
+    except ValueError:
+        return {}
+
+
 def read_metadata(file=METADATA):
     try:
-        value = json.loads(file.read_bytes())
-        return value if isinstance(value, dict) else {}
-    except (FileNotFoundError, ValueError):
+        return parse_metadata(file.read_bytes())
+    except FileNotFoundError:
         return {}
 
 
@@ -469,7 +493,7 @@ def aux_contents(name):
         return None
 
 
-def build_tex(documents, settings, env, restore, failures, inputs, tracked):
+def build_tex(documents, settings, env, restore, failures, inputs, tracked, context=None):
     for name in documents:
         Path(name).with_suffix(".aux").unlink(missing_ok=True)
 
@@ -484,6 +508,12 @@ def build_tex(documents, settings, env, restore, failures, inputs, tracked):
             inputs[name] = recorded
         if not convert_tex(name, env):
             return False
+        if context:
+            try:
+                context(name)
+            except (OSError, ValueError, IndexError) as error:
+                warn(f"{name}: feedback context: {error}")
+                return False
         print(f"OK{phase}: {name}")
         if not after_convert(name, settings, env):
             failures[name] = "afterConvert hook failed"
@@ -540,7 +570,7 @@ def copy_assets(config, previous=None):
     """Publish browser assets only; the engine chooses which pages load them."""
     output = Path("tex-site")
     enabled = config.get("modules", {})
-    for name in MODULES:
+    for name, manifest in MODULES.items():
         if name == "chapters":
             continue
         destination = output / name
@@ -549,9 +579,10 @@ def copy_assets(config, previous=None):
             shutil.rmtree(destination)
         if name not in enabled:
             continue
-        shutil.copytree(source, destination, ignore=shutil.ignore_patterns(
-            "module.json", "*.el", "*.elc", ".*", "README*"
-        ))
+        for file in (*manifest.get("assets", []), *manifest.get("files", [])):
+            target = destination / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / file, target)
 
     css = Path("tex.css")
     old_hash = (previous or {}).get("defaultCssSha256")
@@ -629,14 +660,42 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     prune_orphans(previous, documents, protected)
     selected = plan(args, config, identity, previous, documents,
                     filter(None, map(str.strip, rebuild)), preview_changes)
+    old_contexts = context_paths(previous)
+    for path in old_contexts:
+        name = path.with_suffix(".tex").name
+        if name in documents and feedback_options(config, name) and not path.is_file():
+            selected.add(name)
     tex = sorted(name for name in selected if name.endswith(".tex"))
     org = sorted(name for name in selected if name.endswith(".org"))
     print(f"TeX files to build: {', '.join(tex) or '(none)'}", flush=True)
     print(f"Org files to build: {', '.join(org) or '(none)'}", flush=True)
     failures = {}
-    restore = partial(restore_previous, ref=ref, previous_dir=previous_dir, protected=protected)
+    contexts = {path for path in old_contexts if path.with_suffix(".html").is_file()}
+    built_contexts = set()
+
+    def context(name):
+        options = feedback_options(config, name)
+        target = Path(name).with_suffix(".txt")
+        if options and publish_context(name, options, protected):
+            contexts.add(target)
+            built_contexts.add(target)
+        else:
+            contexts.discard(target)
+
+    def restore(name):
+        target = Path(name).with_suffix(".txt")
+        if target in old_contexts:
+            contexts.add(target)
+        elif target in built_contexts:
+            contexts.discard(target)
+            target.unlink(missing_ok=True)
+        restore_previous(name, ref, previous_dir, protected, contexts=old_contexts)
+
     inputs = recorded_inputs(previous)
-    build_tex(tex, settings, env, restore, failures, inputs, tracked)
+    build_tex(tex, settings, env, restore, failures, inputs, tracked, context)
+    for path in old_contexts | built_contexts:
+        if path not in contexts and not protected(path) and not path.is_dir():
+            path.unlink(missing_ok=True)
     build_org(org, env, restore, failures)
 
     problems = []
@@ -654,6 +713,9 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
 
     if default_css:
         identity["defaultCssSha256"] = default_css
+    published_contexts = sorted(path.as_posix() for path in contexts if path.is_file())
+    if published_contexts:
+        identity["exerciseContexts"] = published_contexts
     identity["documents"] = sorted(documents)
     identity["inputs"] = {name: paths for name, paths in inputs.items() if name in documents}
     identity["failedDocuments"] = sorted(failures)
@@ -677,7 +739,8 @@ def deploy_patterns(config):
     if any(Path(pattern).is_absolute() or ".." in Path(pattern).parts or pattern.startswith(":")
            for pattern in extra):
         raise SiteError("build.deploy patterns must be relative to the content root")
-    return (*DEPLOY_PATTERNS, *extra)
+    contexts = sorted(":(literal)" + path.as_posix() for path in context_paths(read_metadata()))
+    return (*DEPLOY_PATTERNS, *contexts, *extra)
 
 
 def deploy(args):
@@ -771,13 +834,14 @@ def copy_preview_inputs(inputs, site, previous):
         if not source.is_file() or not old.is_file() or not filecmp.cmp(source, old, shallow=False):
             changes.add(name)
     # Removed inputs can affect importers and rebuildAllOn rules too.
-    previous_inputs = {path for paths in recorded_inputs(read_metadata(previous / METADATA)).values()
-                       for path in paths}
+    metadata = read_metadata(previous / METADATA)
+    previous_inputs = {path for paths in recorded_inputs(metadata).values() for path in paths}
+    contexts = context_paths(metadata)
     for old in previous.rglob("*"):
         relative = old.relative_to(previous)
         if (old.is_file() and not (site / relative).exists()
                 and (relative.as_posix() in previous_inputs
-                     or (not is_carried(relative) and relative != Path("tex.css")
+                     or (not is_carried(relative, contexts) and relative != Path("tex.css")
                          and relative.parts[0] != "tex-site"))):
             changes.add(str(relative))
     return changes
@@ -809,6 +873,12 @@ def convert(args):
         if not compile_tex(file.name, env) or not convert_tex(file.name, env):
             file.with_suffix(".aux").unlink(missing_ok=True)
             return 1
+        options = feedback_options(config, file.name)
+        if options:
+            try:
+                publish_context(file.name, options, source_path_guard())
+            except (OSError, ValueError, IndexError) as error:
+                raise SiteError(f"{file}: feedback context: {error}") from error
         hook_ok = after_convert(file.name, config.get("build", {}), env)
         copy_assets(config, read_metadata())
         return int(not hook_ok)

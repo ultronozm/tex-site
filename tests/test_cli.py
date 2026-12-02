@@ -469,6 +469,42 @@ class RepositoryTest(unittest.TestCase):
             self.assertIn("site.assets", str(raised.exception))
             self.assertIn("modules.demo.documents", str(raised.exception))
 
+    def test_exercises_validates_switches_endpoints_and_providers(self):
+        for key, value in (
+            ("hints", "true"), ("readingCards", 0), ("indexPanel", None),
+            ("readingCards", {}), ("readingCards", {"exclude": "*.tex"}),
+            ("readingCards", {"exclude": [False]}), ("hints", {"exclude": False}),
+            ("environments", []), ("environments", ["two words"]),
+            ("sync", {"endpoint": "https://user:secret@example.com"}),
+            ("sync", {"endpoint": "/relative"}),
+            ("feedback", {"providers": ["anthropic", "anthropic"]}),
+            ("feedback", {"providers": ["unknown"]}),
+            ("feedback", {"models": {"openai": False}}),
+        ):
+            with self.subTest(key=key, value=value):
+                write("config.json", json.dumps({
+                    "site": {"id": "test"},
+                    "modules": {"exercises": {"documents": ["*"], key: value}},
+                }))
+                with self.assertRaisesRegex(cli.ConfigError, rf"modules\.exercises\.{key}"):
+                    cli.read_config()
+
+        config = {"site": {"id": "test"}, "modules": {"exercises": {
+            "documents": ["*"], "readingCards": {"exclude": ["overview-[12]?.tex"]},
+            "hints": {"exclude": []},
+        }}}
+        write("config.json", json.dumps(config))
+        self.assertEqual(cli.read_config()[0], config)
+
+    def test_exercise_context_is_carried_and_published_by_exact_path(self):
+        write("previous/note [1].txt", "public feedback context")
+        write("previous/unrelated.txt", "arbitrary generated text")
+        write("previous/tex-site/build.json", json.dumps({"exerciseContexts": ["note [1].txt"]}))
+        cli.carry_forward(None, Path("previous"), cli.source_path_guard())
+        self.assertEqual(Path("note [1].txt").read_text(), "public feedback context")
+        self.assertFalse(Path("unrelated.txt").exists())
+        self.assertIn(":(literal)note [1].txt", cli.deploy_patterns({}))
+
     def test_check_newer_pandoc_warns_and_passes(self):
         versions = {"pandoc": "pandoc 3.13", "emacs": "GNU Emacs 29.4",
                     "latexmk": "Latexmk, 1 January 2026. Version 4.88"}
