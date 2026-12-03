@@ -8,6 +8,7 @@
   const namespace = siteId + ":";
   const isSheet = Boolean(document.querySelector('meta[name="tex-site:source"]'));
   const environments = options.environments ?? ["problem", "exercise"];
+  const reviewName = options.reviewName ?? "review problems";
   const problemSelector = "div:is(" + environments.map(kind => "." + CSS.escape(kind)).join(", ") + ")";
 
 
@@ -700,7 +701,7 @@
       const reviewsDone = reviews.filter(isDone).length;
       const reviewsPending = reviewsDone < reviews.length;
       const reviewStatus = reviews.length && (ordinaryComplete || reviewsDone > 0)
-        ? `review problems ${reviewsDone} of ${reviews.length}` : "";
+        ? `${reviewName} ${reviewsDone} of ${reviews.length}` : "";
       count.hidden = done === 0 && (onIndex || reviewsDone === 0);
       count.textContent = onIndex ? `${done}/${total}`
         : `${done} of ${total} done${reviewStatus ? " · " + reviewStatus : ""}`;

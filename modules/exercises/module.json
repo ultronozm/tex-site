@@ -10,6 +10,7 @@
     "environments": "strings",
     "aliases": "string",
     "reviewLabels": "strings",
+    "reviewName": "string",
     "hints": "document-switch",
     "readingCards": "document-switch",
     "indexPanel": "boolean",

@@ -38,6 +38,7 @@ recovery of solutions whose exercises no longer appear in the collection.
 | `environments` | `["problem", "exercise"]` | TeX environments to track.  Give each exercise a stable LaTeX label. |
 | `aliases` | Unset | Site-relative TSV file of old progress IDs to read for moved exercises. |
 | `reviewLabels` | `[]` | Case-sensitive globs for review exercise labels, such as `["pr:back-*"]`.  Review exercises are excluded from ordinary completion counts. |
+| `reviewName` | `"review problems"` | Name of the review tier in the sheet header and accessible counts, such as `"Looking back"`. |
 | `hints` | `true` | Add a hint disclosure to each problem referenced by a description-list item in `\section*{Hints}`.  Use `\item[\ref{LABEL}]` for the item term.  Accepts `true`, `false`, or an exclusion object. |
 | `readingCards` | `true` | Offer a one-at-a-time view that groups each exercise with the preceding exposition.  Accepts `true`, `false`, or an exclusion object. |
 | `indexPanel` | `true` | Generate **Your progress…** on the index, including backup, feedback settings, and sync controls as applicable.  Index links still show counts when the panel is disabled. |
@@ -73,7 +74,7 @@ completion toggles, solution editors, and feedback.  They also remain in
 After all ordinary exercises are done, the index count shows a ring while
 review problems remain, and a filled dot when every problem is done.  The
 sheet header and the accessible name of the count include a review subtotal
-once the reader marks a review problem or finishes the ordinary exercises.
+once the reader marks a review problem or finishes the ordinary exercises.  Set `reviewName` to name the tier, for example `"Looking back"`.
 
 The sheet HTML marks those exercises with `data-progress-review`.  The index
 publishes a `tex-site:review-problems` meta tag whose content is a JSON array
