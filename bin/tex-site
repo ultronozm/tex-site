@@ -22,7 +22,8 @@ from tex_site_book import BookError, book_output, build_book, previous_book, rem
 from tex_site_chapters import chapter_changes, chapters_output, stale_message, write_changes
 from tex_site_collection import CollectionError, site_path
 from tex_site_config import ConfigError, MODULES, read_config, warn
-from tex_site_exercises import feedback_options, index_chapter_pages, publish_context
+from tex_site_exercises import (AliasError, exercise_documents, feedback_options, index_chapter_pages,
+                                publish_context, read_aliases, update_flowcharts, validate_aliases)
 from tex_site_search import publish_search, search_artifact
 from tex_site_tags import Registry, TagError, check_revisions, render as render_tags
 
@@ -625,9 +626,23 @@ def build(args, previous_dir=None, preview_changes=None):
     with build_environment(args.since) as (env, temporary):
         try:
             return build_site(args, previous_dir, preview_changes, env, temporary)
-        except (SiteError, CollectionError, ConfigError, TagError, OSError, subprocess.CalledProcessError) as error:
+        except (SiteError, AliasError, CollectionError, ConfigError, TagError, OSError,
+                subprocess.CalledProcessError) as error:
             append_summary(env, f"## Build stopped\n\n{error}")
             raise
+
+
+def prepare_aliases(config, env, temporary):
+    """Give every conversion in this invocation the same validated alias rows."""
+    env.pop("TEX_SITE_EXERCISE_ALIASES", None)
+    options = config.get("modules", {}).get("exercises", {})
+    if "aliases" not in options:
+        return None, []
+    raw, rows = read_aliases(Path.cwd(), options["aliases"])
+    snapshot = temporary / "exercise-aliases.json"
+    snapshot.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    env["TEX_SITE_EXERCISE_ALIASES"] = str(snapshot)
+    return digest(raw), rows
 
 
 def build_site(args, previous_dir, preview_changes, env, temporary):
@@ -653,6 +668,9 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     for command in settings.get("before", []):
         if not hook(command, env):
             raise SiteError(f"before hook failed: {command}")
+    aliases_sha256, aliases = prepare_aliases(config, env, temporary)
+    if aliases_sha256 is not None:
+        identity["exerciseAliasesSha256"] = aliases_sha256
     rebuild = (temporary / "rebuild.txt").read_text(encoding="utf-8").splitlines()
     tracked = git_paths("ls-files", "-z", "--cached")
     documents = buildable(config, tracked)
@@ -678,6 +696,11 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     prune_orphans(previous, documents, protected)
     selected = plan(args, config, identity, previous, documents,
                     filter(None, map(str.strip, rebuild)), preview_changes)
+    alias_documents = set()
+    if aliases_sha256 is not None:
+        exercise_options = config["modules"]["exercises"]
+        alias_documents = exercise_documents(documents | selected, exercise_options)
+        selected.update(name for name in alias_documents if not Path(name).with_suffix(".html").is_file())
     book = config.get("modules", {}).get("chapters", {}).get("book")
     book_target = book_output(book) if book is not None else None
     old_book = previous_book(previous)
@@ -722,6 +745,13 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
 
     inputs = recorded_inputs(previous)
     build_tex(tex, settings, env, restore, failures, inputs, tracked, context)
+    flowchart_ids = {}
+    if aliases_sha256 is not None:
+        failed_sheets = alias_documents.intersection(failures)
+        if failed_sheets:
+            raise AliasError("modules.exercises.aliases: cannot validate progress IDs after a failed sheet build: "
+                             + ", ".join(sorted(failed_sheets)))
+        flowchart_ids = validate_aliases(alias_documents, exercise_options, aliases)
     for path in old_contexts | built_contexts:
         if path not in contexts and not protected(path) and not path.is_dir():
             path.unlink(missing_ok=True)
@@ -757,6 +787,11 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
             for command in settings.get(phase, []):
                 if not hook(command, env):
                     problems.append(f"`{phase}` hook failed: `{command}`")
+    if flowchart_ids:
+        pages = {Path(name).with_suffix(".html") for name in documents | selected} | {Path("index.html")}
+        for page in sorted(pages):
+            if not protected(page):
+                update_flowcharts(page, flowchart_ids)
     if not check_links(env, temporary) and args.strict:
         problems.append("Built-site link check failed in strict mode.")
 
@@ -928,10 +963,16 @@ def convert(args):
     if "stable-tags" in config.get("modules", {}):
         documents = buildable(config, git_paths("ls-files", "-z", "--cached")) | {file.name}
         check_revisions(Registry(config, documents), (git_commit("HEAD"),))
-    with build_environment(None) as (env, _):
+    with build_environment(None) as (env, temporary):
+        aliases_sha256, aliases = prepare_aliases(config, env, temporary)
         if not compile_tex(file.name, env) or not convert_tex(file.name, env):
             file.with_suffix(".aux").unlink(missing_ok=True)
             return 1
+        exercise_options = config.get("modules", {}).get("exercises", {})
+        if aliases_sha256 is not None and exercise_documents({file.name}, exercise_options):
+            flowchart_ids = validate_aliases({file.name}, exercise_options, aliases, require_targets=False)
+        else:
+            flowchart_ids = {}
         options = feedback_options(config, file.name)
         if options:
             try:
@@ -939,6 +980,7 @@ def convert(args):
             except (OSError, ValueError, IndexError) as error:
                 raise SiteError(f"{file}: feedback context: {error}") from error
         hook_ok = after_convert(file.name, config.get("build", {}), env)
+        update_flowcharts(file.with_suffix(".html"), flowchart_ids)
         copy_assets(config, read_metadata())
         return int(not hook_ok)
 
@@ -969,9 +1011,12 @@ def supported_pandoc(version):
 def check(_args):
     ok = True
     try:
-        read_config()
+        config, _ = read_config()
+        exercises = config.get("modules", {}).get("exercises", {})
+        if "aliases" in exercises:
+            read_aliases(Path.cwd(), exercises["aliases"])
         print("Configuration OK.")
-    except ConfigError as error:
+    except (AliasError, ConfigError) as error:
         print(error, file=sys.stderr)
         ok = False
     tools = (
@@ -1102,7 +1147,8 @@ def main():
     try:
         with in_directory(args.root):
             return args.function(args)
-    except (SiteError, CollectionError, ConfigError, TagError, OSError, subprocess.CalledProcessError) as error:
+    except (SiteError, AliasError, CollectionError, ConfigError, TagError, OSError,
+            subprocess.CalledProcessError) as error:
         detail = error.stderr.strip() if getattr(error, "stderr", None) else str(error)
         print(f"tex-site: {detail}", file=sys.stderr)
         return 2

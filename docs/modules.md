@@ -36,6 +36,7 @@ recovery of solutions whose exercises no longer appear in the collection.
 | --- | --- | --- |
 | `documents` | Required | Nonempty list of TeX basename globs.  Use `["*"]` for all sheets or `["sample.tex"]` for one sheet. |
 | `environments` | `["problem", "exercise"]` | TeX environments to track.  Give each exercise a stable LaTeX label. |
+| `aliases` | Unset | Site-relative TSV file of old progress IDs to read for moved exercises. |
 | `reviewLabels` | `[]` | Case-sensitive globs for review exercise labels, such as `["pr:back-*"]`.  Review exercises are excluded from ordinary completion counts. |
 | `hints` | `true` | Add a hint disclosure to each problem referenced by a description-list item in `\section*{Hints}`.  Use `\item[\ref{LABEL}]` for the item term.  Accepts `true`, `false`, or an exclusion object. |
 | `readingCards` | `true` | Offer a one-at-a-time view that groups each exercise with the preceding exposition.  Accepts `true`, `false`, or an exclusion object. |
@@ -105,6 +106,32 @@ replacement history.  The original workbook client exports replacement
 history and leaves its existing history in place during import.  Markdown
 and JSON exports contain readable solution text.  Scripts on the same
 origin can access browser storage.
+
+#### Splitting a chapter
+
+1. Move the problem to the new TeX file and keep its LaTeX label.  Include
+   the new file in the exercises module's `documents` globs.
+2. Set `"aliases": "exercise-aliases.tsv"` in `modules.exercises` and add a
+   row to that file.  Use literal tabs between the new ID and each old ID.
+
+   ```tsv
+   chapter-part-2.tex#prob:roots	chapter.tex#prob:roots
+   ```
+
+Commit the TSV with the site sources.  Each row has a destination followed
+by one or more old IDs, all of the form `FILE.tex#label`.  Blank lines and
+lines beginning with `#` after optional whitespace are ignored.  A row
+matches the exercise's current filename and label or an existing preset
+ID.  The build appends old IDs in file order after the default or preset
+IDs, skipping duplicates.  Unknown destinations and old keys shared by two
+exercises stop the build.
+
+Readers can open the moved exercise and see their saved marks, solutions,
+and feedback under the old IDs.  The alias lookup itself leaves saved
+records in place until the reader changes them.  Keep the aliases for
+readers who may return later or import an older backup.  If you move an
+exercise again, use the latest ID as the destination and list all prior IDs
+on its row.
 
 ### Sync setup
 
@@ -497,6 +524,10 @@ A module with an `elisp` file can register a function on
 `tex2html-postprocess-html-functions`.  The hook runs in the HTML buffer and
 passes the aux filename to each function.  Use the hook to annotate content
 before the browser assets run.  Site Elisp hooks run before module hooks and
-can preset attributes.  For example, the exercises hook preserves an existing
-`data-progress-ids` value and otherwise supplies a default based on the source
-filename and label.  See the [public Elisp API](extending.md).
+can preset attributes.  The exercises hook uses any preset `data-progress-ids`
+as its starting array, or supplies a default based on the source filename
+and label.  The build appends configured aliases to that array.  Index links
+use the expanded arrays, and the build updates corresponding custom
+`data-flowchart-progress` arrays.  Feedback uses the array for saved
+records and its first ID to locate the exercise in the TeX context.
+See the [public Elisp API](extending.md).

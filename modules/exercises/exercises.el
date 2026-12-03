@@ -9,11 +9,27 @@
   (let ((case-fold-search nil))
     (seq-some (lambda (pattern) (string-match-p pattern label)) patterns)))
 
+(defun tex2html-exercises--append-aliases (ids default-id rows)
+  "Append aliases from ROWS matching DEFAULT-ID or an original ID in IDS."
+  (let ((original (append ids nil)))
+    (vconcat
+     (delete-dups
+      (append original
+              (cl-loop for row in rows
+                       for destination = (car row)
+                       when (or (equal destination default-id) (member destination original))
+                       append (copy-sequence (cdr row))))))))
+
 (defun tex2html-exercises-annotate (_auxfile)
   "Attach progress IDs and mark review exercises on the current page."
   (let* ((options (gethash "exercises" tex2html-active-modules))
          (environments (gethash "environments" options '["problem" "exercise"]))
          (review-patterns (tex2html-exercises--review-patterns options))
+         (aliases (when-let* (((gethash "aliases" options))
+                              (file (getenv "TEX_SITE_EXERCISE_ALIASES")))
+                    (with-temp-buffer
+                      (insert-file-contents file)
+                      (json-parse-buffer :array-type 'list))))
          (seen (make-hash-table :test 'equal))
          (json-encoding-pretty-print nil))
     (goto-char (point-min))
@@ -28,18 +44,32 @@
               (message "Warning: an unlabeled %s in %s needs a LaTeX label for progress tracking"
                        kind tex2html-source-file)
             (let* ((label (xml-substitute-special anchor))
+                   (default-id (concat tex2html-source-file "#" label))
                    (ids (if preset
                             (json-parse-string (xml-substitute-special preset))
-                          (vector (concat tex2html-source-file "#" label))))
+                          (vector default-id)))
+                   (expanded (if aliases (tex2html-exercises--append-aliases ids default-id aliases)
+                               ids))
+                   (changed (not (equal ids expanded)))
+                   (encoded (when (or (not preset) changed)
+                              (xml-escape-string (json-encode expanded))))
                    (review (tex2html-exercises--review-p label review-patterns)))
               (seq-doseq (id ids)
                 (when (gethash id seen)
                   (error "Duplicate progress ID %s in %s" id tex2html-source-file))
                 (puthash id t seen))
-              (when (or (not preset) review)
+              (when (and changed preset)
+                (save-excursion
+                  (goto-char (- (point) (length tag)))
+                  (re-search-forward "[[:space:]]data-progress-ids=\"\\([^\"]*\\)\""
+                                     (+ (point) (length tag)))
+                  (replace-match encoded t t nil 1)))
+              (when (or (not preset) changed review)
                 (backward-char)
                 (unless preset
-                  (insert " data-progress-ids=\"" (xml-escape-string (json-encode ids)) "\""))
+                  (insert " data-progress-ids=\"" encoded "\""))
+                (when changed
+                  (insert " data-progress-base-count=\"" (number-to-string (length ids)) "\""))
                 (when review
                   (insert " data-progress-review=\"\""))
                 (forward-char)))))))))

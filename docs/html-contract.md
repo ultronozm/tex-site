@@ -86,6 +86,10 @@ On pages opted into exercises, labeled divs in the configured
 `data-progress-ids` attribute.  Its decoded value is a JSON array, normally
 `["FILE.tex#label"]`.  Site hooks may supply this attribute before the
 module runs.  All IDs in those arrays must be unique within the page.
+With configured aliases, changed arrays also carry a
+`data-progress-base-count` attribute giving the number of original IDs.
+The build uses this count to distinguish preset IDs from appended aliases
+when validating carried-forward sheets.
 Unlabeled matching environments produce a build warning.  On the index,
 links to an opted-in sheet carry `data-sheet-progress` (an array of the
 sheet's progress ID arrays) and `data-sheet-problems` (the corresponding
@@ -139,4 +143,5 @@ The rest of the keys are informative.
 | `documents` | Sorted buildable TeX and Org source filenames. |
 | `inputs` | TeX source filenames mapped to sorted recorded dependency paths. |
 | `exerciseContexts` | Generated feedback context filenames carried forward with their sheets. |
+| `exerciseAliasesSha256` | Hash of the configured alias TSV when present, for rebuilds after alias edits. |
 | `failedDocuments` | Sorted filenames for note or per-note hook failures. |

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add `modules.exercises.aliases` to carry reader progress when exercises
+  move between TeX files.
+
 ## 1.4.0 (2026-12-03)
 
 - Add `modules.exercises.reviewLabels` to track review exercises separately

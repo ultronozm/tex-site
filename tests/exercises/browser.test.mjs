@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+import {execFile} from "node:child_process";
+import {mkdtemp, readFile, rm, writeFile} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {extname, join} from "node:path";
 import {test} from "node:test";
+import {fileURLToPath} from "node:url";
+import {promisify} from "node:util";
 import {chrome, until} from "../../modules/exercises/worker-template/tests/chrome.mjs";
-import {backupKey, ids, instrument, keyFor, names, namespace, root, site, stamp} from "./browser-fixture.mjs";
+import {backupKey, ids, instrument, keyFor, names, namespace, origin, root, site, stamp} from "./browser-fixture.mjs";
 
 const progressPanel = ".progress-panel";
 const syncPanel = ".progress-sync:not([hidden])";
@@ -193,6 +199,161 @@ async function importBackup(browser, backup) {
   await until(async () => await browser.text(".progress-panel > [role=status]") === "Progress imported.",
     "Backup import did not complete");
 }
+
+test("a built chapter split preserves saved progress through aliases, sync, and backups",
+  {timeout: 90000}, async t => {
+    const cwd = await mkdtemp(join(tmpdir(), "tex-site-aliases-"));
+    t.after(() => rm(cwd, {recursive: true, force: true}));
+    const exec = promisify(execFile);
+    const run = (command, ...args) => exec(command, args, {cwd, timeout: 40000});
+    const cli = fileURLToPath(new URL("../../bin/tex-site", import.meta.url));
+    const build = () => run(cli, "build", "--previous", "", "--strict");
+    const write = (name, body) => writeFile(join(cwd, name), body);
+    const label = "pr:one";
+    const oldId = "old.tex#" + label;
+    const newId = "moved.tex#" + label;
+    const earlierId = "earlier.tex#" + label;
+    const tex = label => String.raw`\documentclass{article}
+\newtheorem{problem}{Problem}
+\title{Exercises}
+\begin{document}
+\maketitle
+\begin{problem}\label{${label}} Show that squares are nonnegative. \end{problem}
+\end{document}
+`;
+    const index = (stem, id) => `#+TITLE: Exercises
+- [[file:${stem}.html][Exercise sheet]]
+
+#+begin_export html
+<svg><g data-flowchart-progress='[["${id}"]]'><title>Chapter progress</title></g></svg>
+#+end_export
+`;
+    const config = {site: {id: namespace.slice(0, -1)}, modules: {exercises: {
+      documents: ["*"], sync: {endpoint: origin}, feedback: {providers: ["openai"]},
+    }}};
+    await run("git", "init", "-q");
+    await write("old.tex", tex(label));
+    await write("index.org", index("old", oldId));
+    await write("config.json", JSON.stringify(config));
+    await run("git", "add", "old.tex", "index.org", "config.json");
+    await build();
+
+    const worker = site();
+    const built = {async route(request) {
+      const {pathname} = new URL(request.url);
+      if (!request.url.startsWith(root) || request.url === root + "blank.html") return worker.route(request);
+      try {
+        const path = pathname.slice(new URL(root).pathname.length);
+        const type = {".html": "text/html", ".js": "text/javascript", ".css": "text/css",
+          ".json": "application/json"}[extname(path)] ?? "text/plain";
+        return new Response(await readFile(join(cwd, path)), {headers: {
+          "Content-Type": type + "; charset=utf-8", "Cache-Control": "no-store",
+        }});
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        return new Response(null, {status: 404});
+      }
+    }};
+    const reader = await openBrowser(t, built);
+    const progressIds = browser => browser.evaluate("JSON.parse(document.querySelector('[data-progress-ids]').dataset.progressIds)");
+    await reader.go(root + "old.html", mark(0));
+    assert.deepEqual(await progressIds(reader), [oldId]);
+    const body = "A solution saved on the original sheet.";
+    await seed(reader, {
+      [keyFor("done", oldId)]: "1",
+      [keyFor("solution", oldId)]: body,
+      [keyFor("feedback", oldId)]: JSON.stringify(feedback),
+    });
+    await reader.go(root + "index.html", syncPanel);
+    await reader.click("[data-sync-create]");
+    const code = await until(async () => (await reader.text(syncStatus)).startsWith("Synced") &&
+      await reader.stored(codeKey), "Old progress did not sync");
+
+    await write("old.tex", tex("pr:stays"));
+    await write("moved.tex", tex(label));
+    await write("index.org", index("moved", newId));
+    config.modules.exercises.aliases = "moves.tsv";
+    await write("config.json", JSON.stringify(config));
+    await write("moves.tsv", `# A chapter split\n${newId}\t${oldId}\t${earlierId}\t${oldId}\n`);
+    await run("git", "add", "moved.tex", "moves.tsv");
+    await build();
+    assert.match((await build()).stdout, /TeX files to build: \(none\)/);
+    const expected = [newId, oldId, earlierId];
+
+    await reader.go(root + "moved.html", ".feedback-menu");
+    await until(async () => (await writeCalls(reader)).some(([, key]) => key === syncedKey), "Passive sync did not finish");
+    assert.deepEqual(await progressIds(reader), expected);
+    assert.equal(await reader.evaluate(`document.querySelector(${JSON.stringify(mark(0))}).getAttribute("aria-pressed")`), "true");
+    await reader.click(edit(0));
+    const editorValue = browser => browser.evaluate(`document.querySelector(${JSON.stringify(textarea(0))}).value`);
+    assert.equal(await editorValue(reader), body);
+    const feedbackButton = problem(0) + ' button[aria-controls^="feedback-menu-"]';
+    await reader.click(feedbackButton);
+    await reader.button("Show feedback");
+    assert.equal(await reader.text(".feedback-result .solution-preview"), feedback.text);
+    await reader.click(feedbackButton);
+    await reader.evaluate(`Object.defineProperty(navigator.clipboard, "write", {value: async items => {
+      window.copiedPrompt = await (await items[0].getType("text/plain")).text();
+    }})`);
+    await reader.button("Copy feedback prompt");
+    const prompt = await until(() => reader.evaluate("window.copiedPrompt"), "Moved exercise prompt was not copied");
+    assert.ok(prompt.includes(`% End problem: ${newId}`));
+    assert.deepEqual((await writeCalls(reader)).filter(([, key]) => isProgressKey(key)), []);
+
+    await reader.go(root + "index.html", syncPanel);
+    await until(async () => (await writeCalls(reader)).some(([, key]) => key === syncedKey), "Index sync did not finish");
+    assert.deepEqual(await reader.evaluate(`[
+      JSON.parse(document.querySelector("a[data-sheet-progress]").dataset.sheetProgress),
+      JSON.parse(document.querySelector("a[data-sheet-problems]").dataset.sheetProblems)[0][0],
+      JSON.parse(document.querySelector("[data-flowchart-progress]").dataset.flowchartProgress),
+    ]`), [[expected], label, [expected]]);
+    assert.equal(await reader.text("a[data-sheet-progress] + .progress-count"), "1/1");
+    assert.equal(await reader.text("[data-flowchart-progress] title"), "Chapter progress (1 of 1 done)");
+    const backup = await exported(reader);
+    assert.deepEqual(backup.done, [oldId]);
+    assert.deepEqual(backup.solutions, {[oldId]: body});
+    assert.deepEqual(backup.feedback, {[oldId]: feedback});
+    assert.deepEqual((await writeCalls(reader)).filter(([, key]) => isProgressKey(key)), []);
+    assert.equal(worker.writes.length, 1);
+
+    await reader.go(root + "moved.html", mark(0));
+    await reader.click(mark(0));
+    for (const id of expected) assert.equal(await reader.stored(keyFor("done", id)), null);
+    await reader.click(mark(0));
+    assert.equal(await reader.stored(keyFor("done", newId)), "1");
+    await reader.click(edit(0));
+    const edited = "Edited on the moved sheet.";
+    await reader.fill(textarea(0), edited);
+    assert.equal(await reader.stored(keyFor("solution", newId)), edited);
+    assert.equal(await reader.stored(keyFor("solution", oldId)), null);
+    await reader.go(root + "index.html", syncPanel);
+    await syncNow(reader);
+
+    const second = await openBrowser(t, built);
+    await second.go(root + "index.html", syncPanel);
+    await importBackup(second, backup);
+    assert.equal(await second.stored(keyFor("solution", newId)), body);
+    assert.deepEqual(JSON.parse(await second.stored(keyFor("feedback", newId))), feedback);
+    await seed(second, {});
+    await second.go(root + "index.html", syncPanel);
+    await second.fill("#workbook-sync-code", code);
+    await second.click('[name="submitCode"]');
+    await until(() => second.stored(codeKey), "The second profile could not sync");
+    assert.equal(await second.stored(keyFor("done", oldId)), null);
+    assert.equal(await second.stored(keyFor("done", newId)), "1");
+    assert.equal(await second.stored(keyFor("solution", oldId)), null);
+    assert.equal(await second.stored(keyFor("solution", newId)), edited);
+    assert.deepEqual(JSON.parse(await second.stored(keyFor("feedback", oldId))), feedback);
+    assert.deepEqual([...reader.errors, ...second.errors], []);
+
+    // Changing only the TSV must revalidate carried sheets and block deployment on a typo.
+    await write("moves.tsv", `moved.tex#pr:typo\t${oldId}\n`);
+    await assert.rejects(build(), error => {
+      assert.equal(error.code, 2);
+      assert.match(error.stderr, /unknown NEW-ID.*moved\.tex#pr:typo/);
+      return true;
+    });
+  });
 
 test("offline edits stamp full keys, normalize aliases, and survive rollback and backup exchange",
   {timeout: 30000}, async t => {

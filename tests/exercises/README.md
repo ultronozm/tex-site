@@ -1,6 +1,7 @@
 # Exercises compatibility tests
 
-From the repository root with Node 26 and Chrome installed, run:
+From the repository root with Node 26, Chrome, and the
+[local build tools](../../docs/guide.md#install-local-tools) installed, run:
 
 ```sh
 node --test tests/exercises/*.test.mjs

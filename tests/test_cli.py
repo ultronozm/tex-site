@@ -24,6 +24,7 @@ spec.loader.exec_module(cli)
 
 import tex_site_config as config_reader
 from tex_site_collection import CollectionError, read_collection
+from tex_site_exercises import AliasError, read_aliases, validate_aliases
 
 
 def write(name, contents=""):
@@ -507,6 +508,7 @@ class RepositoryTest(unittest.TestCase):
             ("readingCards", {"exclude": [False]}), ("hints", {"exclude": False}),
             ("environments", []), ("environments", ["two words"]),
             ("reviewLabels", "pr:back-*"), ("reviewLabels", [False]), ("reviewLabels", [""]),
+            ("aliases", ["moves.tsv"]),
             ("sync", {"endpoint": "https://user:secret@example.com"}),
             ("sync", {"endpoint": "/relative"}),
             ("feedback", {"providers": ["anthropic", "anthropic"]}),
@@ -530,6 +532,62 @@ class RepositoryTest(unittest.TestCase):
         config["modules"]["exercises"]["reviewLabels"] = []
         write("config.json", json.dumps(config))
         self.assertEqual(cli.read_config()[0], config)
+
+    def test_exercise_alias_input_is_validated_and_invalidates_the_build(self):
+        relative = "settings/moves.tsv"
+        write(relative, " # A comment\n\nnew sheet.tex#ex:α\told.tex#ex:α\tolder.tex#ex:α\n")
+        config = {"modules": {"exercises": {"documents": ["*"], "aliases": relative}}}
+        with cli.build_environment(None) as (env, temporary):
+            first, rows = cli.prepare_aliases(config, env, temporary)
+            self.assertEqual(rows, [["new sheet.tex#ex:α", "old.tex#ex:α", "older.tex#ex:α"]])
+            self.assertEqual(json.loads(Path(env["TEX_SITE_EXERCISE_ALIASES"]).read_bytes()), rows)
+            write(relative, "new sheet.tex#ex:α\told.tex#ex:α\n")
+            second, _ = cli.prepare_aliases(config, env, temporary)
+            self.assertNotEqual(first, second)
+            write("new sheet.tex")
+            args = argparse.Namespace(force=[], all=False, since=None)
+            self.assertEqual(cli.plan(args, config, {"exerciseAliasesSha256": second},
+                                      {"exerciseAliasesSha256": first}, {"new sheet.tex"}, [], None),
+                             {"new sheet.tex"})
+
+        for path in ("", "missing.tsv", "../not-inside.tsv", str(Path.cwd() / relative)):
+            with self.subTest(path=path), self.assertRaisesRegex(AliasError, r"modules\.exercises\.aliases"):
+                read_aliases(Path.cwd(), path)
+        link = Path("escape.tsv")
+        with tempfile.TemporaryDirectory() as external:
+            target = Path(external) / "moves.tsv"
+            target.write_bytes(Path(relative).read_bytes())
+            link.symlink_to(target)
+            with self.assertRaisesRegex(AliasError, "within the site"):
+                read_aliases(Path.cwd(), str(link))
+        for row in ("new.tex#one", "new.tex#one\t", "new.tex#one\told.tex#", "new.tex#one\told#one",
+                    "new.tex#one\tsub/old.tex#one", "new.tex#one\told.tex#two words"):
+            with self.subTest(row=row), self.assertRaisesRegex(AliasError, r"moves\.tsv:2: expected NEW-ID"):
+                write(relative, "# Comment\n" + row + "\n")
+                read_aliases(Path.cwd(), relative)
+        Path(relative).write_bytes(b"\xff")
+        with self.assertRaisesRegex(AliasError, "utf-8"):
+            read_aliases(Path.cwd(), relative)
+
+    def test_exercise_aliases_reject_unmatched_destinations_and_shared_keys(self):
+        options = {"documents": ["*"]}
+        write("new.html", '<meta name="tex-site:source" content="new.tex">'
+              '<div class="problem" id="one" data-progress-base-count="1" '
+              'data-progress-ids=\'[&quot;TAG&quot;,&quot;old.tex#one&quot;]\'></div>')
+        write("old.html", '<meta name="tex-site:source" content="old.tex">'
+              '<div class="problem" id="one" data-progress-ids=\'[&quot;old.tex#one&quot;]\'></div>')
+        rows = [["new.tex#one", "old.tex#one"]]
+        self.assertEqual(validate_aliases({"new.tex"}, options, rows)["new.tex#one"], ["TAG", "old.tex#one"])
+        with self.assertRaisesRegex(AliasError, r"OLD-ID 'old\.tex#one'.*'new\.tex#one'.*'old\.tex#one'"):
+            validate_aliases({"new.tex", "old.tex"}, options, rows)
+        # An alias appended by one row cannot make another row's target live.
+        with self.assertRaisesRegex(AliasError, r"unknown NEW-ID\(s\): 'old\.tex#one'"):
+            validate_aliases({"new.tex"}, options, rows + [["old.tex#one", "older.tex#one"]])
+        write("other.html", '<meta name="tex-site:source" content="other.tex">'
+              '<div class="problem" id="two" data-progress-base-count="1" '
+              'data-progress-ids=\'[&quot;other.tex#two&quot;,&quot;old.tex#one&quot;]\'></div>')
+        with self.assertRaisesRegex(AliasError, r"OLD-ID 'old\.tex#one'.*'other\.tex#two'"):
+            validate_aliases({"new.tex", "other.tex"}, options, rows + [["other.tex#two", "old.tex#one"]])
 
     def test_comments_transport_accepts_script_and_iframe(self):
         for transport in ("script", "iframe", "unknown"):

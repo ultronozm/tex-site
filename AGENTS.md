@@ -41,7 +41,8 @@ bin/tex-site build --root tests/fixtures/basic --all --previous ""
 python3 tests/check_site.py tests/fixtures/basic
 ```
 
-Run the exercises tests from the repository root with Node 26 and Chrome.
+Run the exercises tests from the repository root with Node 26, Chrome, and
+the local build tools.
 
 ```sh
 node --test tests/exercises/*.test.mjs
