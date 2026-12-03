@@ -753,25 +753,20 @@ test("the paginated default index counts links and keeps off-page destinations",
   const glyphStyles = () => browser.evaluate(`["light", "dark"].map(scheme => {
     document.documentElement.style.colorScheme = scheme;
     const glyph = getComputedStyle(document.querySelector("${count}"), "::after");
-    return [glyph.width, glyph.height, glyph.borderTopColor, glyph.borderTopWidth, glyph.backgroundColor];
+    return [glyph.content, glyph.color];
   })`);
-  const ringStyles = await glyphStyles();
-  for (const [width, height, , stroke, fill] of ringStyles) {
-    assert.equal(width, height);
-    assert.ok(parseFloat(width) > 2 * parseFloat(stroke));
-    assert.equal(stroke, "1px");
-    assert.equal(fill, "rgba(0, 0, 0, 0)");
-  }
-  assert.notEqual(ringStyles[0][2], ringStyles[1][2]);
+  const outlineStyles = await glyphStyles();
+  for (const [content] of outlineStyles) assert.equal(content, '"\u2606"');
+  assert.notEqual(outlineStyles[0][1], outlineStyles[1][1]);
   const sheet = await browser.newTab();
   await sheet.go(root + "sheet.html", mark(3));
   await sheet.click(mark(3));
   await until(() => browser.evaluate(`document.querySelector("${count}").classList.contains("progress-complete")`),
     "The paginated index did not refresh after the review mark changed");
   await checkCount(browser, count, "3/3", "3 of 3 problems done; review problems 1 of 1", "progress-complete");
-  const dotStyles = await glyphStyles();
-  assert.deepEqual(dotStyles.map(([width, height, , , fill]) => [width, height, fill]),
-    ringStyles.map(([width, height, strokeColor]) => [width, height, strokeColor]));
+  const filledStyles = await glyphStyles();
+  for (const [content] of filledStyles) assert.equal(content, '"\u2605"');
+  assert.deepEqual(filledStyles.map(([, color]) => color), outlineStyles.map(([, color]) => color));
 
   await browser.evaluate(`{
     const oldLink = row.querySelector("a");

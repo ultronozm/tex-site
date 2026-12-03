@@ -71,8 +71,9 @@ with the same syntax as `documents`.  Review exercises keep their progress IDs,
 completion toggles, solution editors, and feedback.  They also remain in
 **Continue**, solution exports, backups, and sync.
 
-After all ordinary exercises are done, the index count shows a ring while
-review problems remain, and a filled dot when every problem is done.  The
+After all ordinary exercises are done, the index count shows an outlined gold
+star while review problems remain, and a filled gold star when every problem is
+done.  The
 sheet header and the accessible name of the count include a review subtotal
 once the reader marks a review problem or finishes the ordinary exercises.  Set `reviewName` to name the tier, for example `"Looking back"`.
 

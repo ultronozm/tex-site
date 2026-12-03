@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- Show a ring on index counts when ordinary exercises are complete and review
-  problems remain, and a filled dot when both are complete.  Include review
+- Mark complete index counts with a gold star: outlined when ordinary
+  exercises are complete and review problems remain, filled when every problem
+  is done (this replaces the green dot).  Include review
   progress in the sheet header and accessible count names.  `reviewName` names
   the review tier.
 

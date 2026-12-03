@@ -124,24 +124,22 @@ h1 > :is(.progress-count, .reading-toggle, .reading-position) {
 }
 
 :is(.progress-complete, .progress-review-pending)::after {
-    color: #537667;
-    color: light-dark(#537667, #88aa9a);
-    content: "";
+    /* Gold star: outlined while review exercises remain, filled when all are done. */
+    color: #a87b00;
+    color: light-dark(#a87b00, #e8b931);
     display: inline-block;
-    inline-size: 0.42em;
-    block-size: 0.42em;
-    margin-inline-start: 0.4em;
-    border-radius: 50%;
-    vertical-align: 0.12em;
+    margin-inline-start: 0.3em;
+    font-size: 1.05em;
+    font-weight: normal;
+    line-height: 1;
 }
 
 .progress-complete::after {
-    background: currentColor;
+    content: "\2605";
 }
 
 .progress-review-pending::after {
-    box-sizing: border-box;
-    border: 1px solid currentColor;
+    content: "\2606";
 }
 
 .progress-panel {
