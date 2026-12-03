@@ -10,6 +10,8 @@ import {chrome, until} from "../../modules/exercises/worker-template/tests/chrom
 import {backupKey, ids, instrument, keyFor, names, namespace, origin, root, site, stamp} from "./browser-fixture.mjs";
 
 const progressPanel = ".progress-panel";
+const indexCount = "a[data-sheet-progress] + .progress-count";
+const headerCount = "h1 .progress-count";
 const syncPanel = ".progress-sync:not([hidden])";
 const syncStatus = "[data-sync-status]";
 const problem = i => `[id="pr:${names[i]}"]`;
@@ -111,6 +113,16 @@ async function indexState(browser) {
     orphan: document.querySelector(".progress-orphan").textContent,
     model: document.querySelector("[data-feedback-model]").value,
   })`);
+}
+
+async function checkCount(browser, selector, text, name, glyph) {
+  const states = await browser.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].map(count => [
+    count.textContent, count.getAttribute("aria-label"),
+    [...count.classList].filter(name => name !== "progress-count"),
+  ])`);
+  assert.ok(states.length, `Missing ${selector}`);
+  for (const state of states) assert.deepEqual(state, [text, name, glyph ? [glyph] : []]);
+  assert.equal(await browser.accessibleName(selector), name);
 }
 
 test("passive sheet and index visits preserve workbook storage and visible progress", {timeout: 30000}, async t => {
@@ -564,39 +576,66 @@ test("the default client uses only local state and restores a deliberate reading
   assert.match(await browser.stored(local + "last-visit"), /pr:one/);
   await browser.go(root + "index.html", progressPanel);
   assert.equal(await browser.evaluate("document.querySelector('.reading-continue a').hash"), "#pr%3Aone");
-  assert.equal(await browser.text("a[data-sheet-progress] + .progress-count"), "1/4");
+  await checkCount(browser, indexCount, "1/4", "1 of 4 problems done", null);
+  await browser.go(root + "sheet.html", mark(0));
+  for (const i of [1, 2, 3]) await browser.click(mark(i));
+  await checkCount(browser, headerCount, "4 of 4 done", "4 of 4 problems done", null);
+  await browser.go(root + "index.html", progressPanel);
+  await checkCount(browser, indexCount, "4/4", "4 of 4 problems done", "progress-complete");
   assert.equal(web.requests.some(([path]) => /\/v1\/|\/(sync|feedback)\.js$/.test(path)), false);
   assert.deepEqual(browser.errors, []);
 });
 
-test("review exercises keep progress and destinations outside ordinary completion counts", {timeout: 30000}, async t => {
+test("review exercises show two completion tiers and keep their saved progress and destinations", {timeout: 30000}, async t => {
   const browser = await openBrowser(t, site({sync: false, feedback: false, review: true}));
   const chart = "[data-flowchart-progress]";
   const sheet = root + "sheet.html#pr:four";
-  const index = root + "index.html";
+  const index = await browser.newTab();
   const savedSolution = "A solution to the review problem.";
-  await seed(browser, {[done(0)]: "1", [done(1)]: "1", [done(2)]: "1"});
-  async function checkIndexCount() {
-    await browser.go(index, progressPanel);
-    assert.deepEqual(await browser.evaluate(`[...document.querySelectorAll("a[data-sheet-progress] + .progress-count")]
-      .map(count => [count.textContent, count.classList.contains("progress-complete")])`), [
-      ["3/3", true], ["3/3", true], ["3/3", true],
-    ]);
-    assert.equal(await browser.text(chart + " title"), "Chapter progress (3 of 3 done)");
-    assert.equal(await browser.evaluate(`document.querySelector("${chart}").dataset.completion`), "done");
-  }
-  await checkIndexCount();
+  await seed(browser, {[done(3, 1)]: "1"});
   await browser.go(sheet, mark(3));
-  assert.equal(await browser.text("h1 .progress-count"), "3 of 3 done");
-  assert.equal(await browser.text(chart + " title"), "Chapter progress (3 of 3 done)");
+  await index.go(root + "index.html", indexCount);
+  await checkCount(browser, headerCount, "0 of 3 done · review problems 1 of 1",
+    "0 of 3 problems done; review problems 1 of 1", null);
+  assert.equal(await index.evaluate(`document.querySelector('${indexCount}').hidden`), true);
+  assert.equal(await browser.text(chart + " title"), "Chapter progress");
+  assert.equal(await browser.evaluate(`document.querySelector('${mark(3)}').getAttribute("aria-pressed")`), "true");
+
+  const indexRenders = (text, name) => until(() => index.evaluate(
+    `document.querySelector('${indexCount}').textContent === ${JSON.stringify(text)} &&
+    document.querySelector('${indexCount}').getAttribute("aria-label") === ${JSON.stringify(name)}`),
+    "Open index did not refresh after the mark changed");
+  await browser.click(mark(0));
+  await indexRenders("1/3", "1 of 3 problems done; review problems 1 of 1");
+  await checkCount(index, indexCount, "1/3", "1 of 3 problems done; review problems 1 of 1", null);
+  await browser.click(mark(3));
+  assert.equal(await browser.stored(done(3, 1)), null);
+  await checkCount(browser, headerCount, "1 of 3 done", "1 of 3 problems done", null);
+  await indexRenders("1/3", "1 of 3 problems done");
+  await checkCount(index, indexCount, "1/3", "1 of 3 problems done", null);
+
+  for (const i of [1, 2]) await browser.click(mark(i));
+  await indexRenders("3/3", "3 of 3 problems done; review problems 0 of 1");
+  await checkCount(index, indexCount, "3/3", "3 of 3 problems done; review problems 0 of 1", "progress-review-pending");
+  await checkCount(browser, headerCount, "3 of 3 done · review problems 0 of 1",
+    "3 of 3 problems done; review problems 0 of 1", null);
+  assert.equal(await index.text(chart + " title"), "Chapter progress (3 of 3 done)");
+  assert.equal(await index.evaluate(`document.querySelector("${chart}").dataset.completion`), "done");
   assert.equal(await browser.evaluate(`document.querySelector('${mark(3)}').getAttribute("aria-pressed")`), "false");
   await browser.click(problem(3) + " .problem-solution > button.solution-link:not([hidden])");
   await browser.fill(textarea(3), savedSolution);
   await browser.click(mark(3));
-  assert.equal(await browser.text("h1 .progress-count"), "3 of 3 done");
+  await checkCount(browser, headerCount, "3 of 3 done · review problems 1 of 1",
+    "3 of 3 problems done; review problems 1 of 1", null);
   assert.equal(await browser.text(chart + " title"), "Chapter progress (3 of 3 done)");
 
-  await checkIndexCount();
+  await indexRenders("3/3", "3 of 3 problems done; review problems 1 of 1");
+  await checkCount(index, indexCount, "3/3", "3 of 3 problems done; review problems 1 of 1", "progress-complete");
+  await browser.click(mark(3));
+  await indexRenders("3/3", "3 of 3 problems done; review problems 0 of 1");
+  await checkCount(index, indexCount, "3/3", "3 of 3 problems done; review problems 0 of 1", "progress-review-pending");
+  await browser.click(mark(3));
+  await browser.go(root + "index.html", progressPanel);
   assert.equal(await browser.evaluate("document.querySelector('.reading-continue a').hash"), "#pr%3Afour");
   assert.equal(await browser.evaluate("document.querySelector('.progress-orphans').hidden"), true);
   const backup = await exported(browser);
@@ -610,7 +649,33 @@ test("review exercises keep progress and destinations outside ordinary completio
   assert.equal(await browser.stored(done(3)), "1");
   assert.equal(await browser.stored(solution(3)), savedSolution);
   assert.equal(await browser.evaluate(`document.querySelector('${mark(3)}').getAttribute("aria-pressed")`), "true");
-  assert.deepEqual(browser.errors, []);
+  assert.deepEqual([...browser.errors, ...index.errors], []);
+});
+
+test("sync refreshes both review completion states on the open index", {timeout: 30000}, async t => {
+  const web = site({feedback: false, review: true});
+  const [publisher, reader] = await Promise.all([openBrowser(t, web), openBrowser(t, web)]);
+  await seed(publisher, {[done(3, 1)]: "1"});
+  await publisher.go(root + "index.html", syncPanel);
+  await publisher.click("[data-sync-create]");
+  const code = await until(() => publisher.stored(codeKey), "Could not create a sync code");
+
+  await seed(reader, {[done(0)]: "1", [done(1)]: "1", [done(2)]: "1"});
+  await reader.go(root + "index.html", syncPanel);
+  await checkCount(reader, indexCount, "3/3", "3 of 3 problems done; review problems 0 of 1", "progress-review-pending");
+  await reader.fill("#workbook-sync-code", code);
+  await reader.click('[name="submitCode"]');
+  await until(() => reader.stored(codeKey), "Could not join sync");
+  await checkCount(reader, indexCount, "3/3", "3 of 3 problems done; review problems 1 of 1", "progress-complete");
+
+  await publisher.go(root + "sheet.html", mark(3));
+  await publisher.click(mark(3));
+  assert.equal(await publisher.stored(done(3, 1)), null);
+  await publisher.go(root + "index.html", syncPanel);
+  await syncNow(publisher);
+  await syncNow(reader);
+  await checkCount(reader, indexCount, "3/3", "3 of 3 problems done; review problems 0 of 1", "progress-review-pending");
+  assert.deepEqual([...publisher.errors, ...reader.errors], []);
 });
 
 test("index, reading cards, and hint controls can be configured independently", {timeout: 30000}, async t => {
@@ -656,10 +721,10 @@ test("the Overview exclusions preserve whole-page navigation and last visits", {
 });
 
 test("the paginated default index counts links and keeps off-page destinations", {timeout: 30000}, async t => {
-  const web = site({sync: false, feedback: false, table: true});
+  const web = site({sync: false, feedback: false, table: true, review: true});
   const browser = await openBrowser(t, web);
   await seed(browser, {
-    [done(0)]: "1",
+    [done(0)]: "1", [done(1)]: "1", [done(2)]: "1",
     [solution(0)]: "A saved solution.",
     [lastVisitKey]: seeded[lastVisitKey],
   });
@@ -676,14 +741,49 @@ test("the paginated default index counts links and keeps off-page destinations",
     document.querySelector("tbody").append(row);
     document.dispatchEvent(new CustomEvent("tex-site-index-links", {detail: [sheet]}));
   }`);
-  await until(() => browser.text("td .progress-count"), "The index did not count the dynamic link");
-  assert.equal(await browser.text("td .progress-count"), "1/4");
+  const count = "td .progress-count";
+  await until(() => browser.text(count), "The index did not count the dynamic link");
+  await checkCount(browser, count, "3/3", "3 of 3 problems done; review problems 0 of 1", "progress-review-pending");
   assert.equal(await browser.evaluate("document.querySelector('.progress-orphans').hidden"), true);
   await browser.evaluate("row.remove()");
   assert.match(await browser.text(".reading-continue a"), /Chapter 1, Problem 2/);
   await browser.evaluate("document.querySelector('tbody').append(row)");
   assert.equal(await browser.evaluate("row.querySelectorAll('.progress-count').length"), 1);
-  assert.deepEqual(browser.errors, []);
+
+  const glyphStyles = () => browser.evaluate(`["light", "dark"].map(scheme => {
+    document.documentElement.style.colorScheme = scheme;
+    const glyph = getComputedStyle(document.querySelector("${count}"), "::after");
+    return [glyph.width, glyph.height, glyph.borderTopColor, glyph.borderTopWidth, glyph.backgroundColor];
+  })`);
+  const ringStyles = await glyphStyles();
+  for (const [width, height, , stroke, fill] of ringStyles) {
+    assert.equal(width, height);
+    assert.ok(parseFloat(width) > 2 * parseFloat(stroke));
+    assert.equal(stroke, "1px");
+    assert.equal(fill, "rgba(0, 0, 0, 0)");
+  }
+  assert.notEqual(ringStyles[0][2], ringStyles[1][2]);
+  const sheet = await browser.newTab();
+  await sheet.go(root + "sheet.html", mark(3));
+  await sheet.click(mark(3));
+  await until(() => browser.evaluate(`document.querySelector("${count}").classList.contains("progress-complete")`),
+    "The paginated index did not refresh after the review mark changed");
+  await checkCount(browser, count, "3/3", "3 of 3 problems done; review problems 1 of 1", "progress-complete");
+  const dotStyles = await glyphStyles();
+  assert.deepEqual(dotStyles.map(([width, height, , , fill]) => [width, height, fill]),
+    ringStyles.map(([width, height, strokeColor]) => [width, height, strokeColor]));
+
+  await browser.evaluate(`{
+    const oldLink = row.querySelector("a");
+    const link = oldLink.cloneNode(true);
+    link.dataset.sheetProgress = JSON.stringify([...JSON.parse(oldLink.dataset.sheetProgress), ["TAG5"]]);
+    link.dataset.sheetProblems = JSON.stringify([...JSON.parse(oldLink.dataset.sheetProblems), ["pr:five", "Problem 5"]]);
+    row.cells[0].replaceChildren(link);
+  }`);
+  await until(() => browser.text(count), "The index did not count the new exercise");
+  await checkCount(browser, count, "3/4", "3 of 4 problems done; review problems 1 of 1", null);
+  assert.equal(await browser.evaluate(`getComputedStyle(document.querySelector("${count}"), "::after").content`), "none");
+  assert.deepEqual([...browser.errors, ...sheet.errors], []);
 });
 
 test("changes refresh another open editor and a full store keeps the saved value", {timeout: 30000}, async t => {

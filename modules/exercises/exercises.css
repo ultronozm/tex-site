@@ -123,16 +123,25 @@ h1 > :is(.progress-count, .reading-toggle, .reading-position) {
     font-size: 0.68em;
 }
 
-.progress-complete::after {
+:is(.progress-complete, .progress-review-pending)::after {
+    color: #537667;
+    color: light-dark(#537667, #88aa9a);
     content: "";
     display: inline-block;
     inline-size: 0.42em;
     block-size: 0.42em;
     margin-inline-start: 0.4em;
     border-radius: 50%;
-    background: #537667;
-    background: light-dark(#537667, #88aa9a);
     vertical-align: 0.12em;
+}
+
+.progress-complete::after {
+    background: currentColor;
+}
+
+.progress-review-pending::after {
+    box-sizing: border-box;
+    border: 1px solid currentColor;
 }
 
 .progress-panel {

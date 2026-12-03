@@ -131,6 +131,12 @@ export async function chrome(t, route) {
       },
       button: text => evaluate(`[...document.querySelectorAll("button")].find(button => button.textContent === ${JSON.stringify(text)}).click()`),
       text: selector => evaluate(element(selector) + "?.textContent.trim()"),
+      async accessibleName(selector) {
+        const {root} = await call("DOM.getDocument");
+        const {nodeId} = await call("DOM.querySelector", {nodeId: root.nodeId, selector});
+        const {nodes} = await call("Accessibility.getPartialAXTree", {nodeId, fetchRelatives: false});
+        return nodes[0]?.name?.value;
+      },
       stored: key => evaluate(`localStorage.getItem(${JSON.stringify(key)})`),
       async fill(selector, value) {
         await evaluate(`{

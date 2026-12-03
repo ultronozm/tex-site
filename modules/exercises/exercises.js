@@ -685,9 +685,10 @@
     renderers.forEach(update => update(isDone));
   }
 
-  function addCount(container, problems, onIndex) {
+  function addCount(container, problems, reviews, onIndex) {
     const count = document.createElement("span");
     count.className = "progress-count";
+    count.setAttribute("role", "img");
     count.hidden = true;
     if (onIndex) container.after(count);
     else container.append(count);
@@ -695,9 +696,18 @@
     return isDone => {
       const total = problems.length;
       const done = problems.filter(isDone).length;
-      count.hidden = done === 0;
-      count.textContent = onIndex ? `${done}/${total}` : `${done} of ${total} done`;
-      count.classList.toggle("progress-complete", onIndex && done > 0 && done === total);
+      const ordinaryComplete = done > 0 && done === total;
+      const reviewsDone = reviews.filter(isDone).length;
+      const reviewsPending = reviewsDone < reviews.length;
+      const reviewStatus = reviews.length && (ordinaryComplete || reviewsDone > 0)
+        ? `review problems ${reviewsDone} of ${reviews.length}` : "";
+      count.hidden = done === 0 && (onIndex || reviewsDone === 0);
+      count.textContent = onIndex ? `${done}/${total}`
+        : `${done} of ${total} done${reviewStatus ? " · " + reviewStatus : ""}`;
+      const problemName = total === 1 ? "problem" : "problems";
+      count.setAttribute("aria-label", `${done} of ${total} ${problemName} done${reviewStatus ? "; " + reviewStatus : ""}`);
+      count.classList.toggle("progress-review-pending", onIndex && ordinaryComplete && reviewsPending);
+      count.classList.toggle("progress-complete", onIndex && ordinaryComplete && !reviewsPending);
     };
   }
 
@@ -705,11 +715,13 @@
   const reviewLabels = new Set(indexReviews.map(([label]) => label));
   const reviewIds = new Set(indexReviews.flatMap(([, ids]) => ids));
   const problems = [];
+  const reviews = [];
   for (const problem of document.querySelectorAll(`${problemSelector}[data-progress-ids]`)) {
     const ids = JSON.parse(problem.dataset.progressIds);
     const heading = problem.querySelector(":scope > p:first-of-type > strong:first-child");
     if (!heading) continue;
     if (problem.hasAttribute("data-progress-review")) {
+      reviews.push(ids);
       ids.forEach(id => reviewIds.add(id));
     } else {
       problems.push(ids);
@@ -757,19 +769,23 @@
   }
 
   const headerLine = document.querySelector("#title-block-header .date") || document.querySelector("h1.title");
-  if (problems.length && headerLine) renderers.push(addCount(headerLine, problems, false));
+  if (headerLine && (problems.length || reviews.length)) {
+    renderers.push(addCount(headerLine, problems, reviews, false));
+  }
 
   const sheetSelector = "a[data-sheet-progress]";
   const sheetCounts = new WeakMap();
   renderers.push(isDone => {
     for (const link of document.querySelectorAll(sheetSelector)) {
       if (!sheetCounts.has(link)) {
-        let problems = JSON.parse(link.dataset.sheetProgress);
-        if (reviewLabels.size && link.hasAttribute("data-sheet-problems")) {
-          const destinations = JSON.parse(link.dataset.sheetProblems);
-          problems = problems.filter((_, i) => !reviewLabels.has(destinations[i][0]));
-        }
-        sheetCounts.set(link, addCount(link, problems, true));
+        const destinations = reviewLabels.size ? JSON.parse(link.dataset.sheetProblems ?? "[]") : [];
+        const ordinary = [];
+        const review = [];
+        JSON.parse(link.dataset.sheetProgress).forEach((ids, i) => {
+          const group = reviewLabels.has(destinations[i]?.[0]) ? review : ordinary;
+          group.push(ids);
+        });
+        sheetCounts.set(link, addCount(link, ordinary, review, true));
       }
       sheetCounts.get(link)(isDone);
     }
