@@ -113,7 +113,10 @@ origin can access browser storage.
    the new file in the exercises module's `documents` globs.
 2. Set `"aliases": "exercise-aliases.tsv"` in `modules.exercises` and add a
    row to that file.  Use literal tabs between the new ID and each old ID.
-   If the old problem had a stable tag, retire it in the registry and list
+   `FILE` is the full source filename, including any date or keyword
+   parts such as `20261125T000000--slope-method__workbook.tex`.  If the
+   old problem had a stable tag, retire it in the registry, run
+   `tex-site tags assign` to give the new location its own tag, and list
    the old tag first, followed by the old filename and label.  For an
    untagged problem, omit the tag column.
 

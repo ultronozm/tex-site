@@ -78,6 +78,11 @@ class ConfigError(ValueError):
 
 def warn(message):
     print(f"Warning: {message}", file=sys.stderr)
+    # In GitHub Actions, also show the warning on the run's summary page.
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as output:
+            print(f"Warning: {message}\n", file=output)
 
 
 def validate(value, schema, location, errors):

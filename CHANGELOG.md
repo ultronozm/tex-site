@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 (2026-12-03)
 
 - Add `modules.exercises.aliases` to carry reader progress when exercises
   move between TeX files.
+- Also write build warnings to the GitHub Actions job summary.
 
 ## 1.4.0 (2026-12-03)
 
