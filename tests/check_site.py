@@ -89,12 +89,7 @@ def check_exercises(root):
             assert not page.progress and not page.alternates
             assert page.index_reviews == [[review, expected[review]]]
             assert page.assets == assets
-            assert [href for href, _, _ in page.sheet_links] == [
-                "exercises.html", "exercises.html#ex:sum", "exercises.html#prob:squares",
-            ]
-            for _, progress, destinations in page.sheet_links:
-                assert progress == list(expected.values())
-                assert destinations == problems
+            assert page.sheet_links == [("exercises.html", list(expected.values()), problems)]
         else:
             assert not page.progress and not page.assets, f"{path.name}: unexpected exercise controls"
             assert not page.sheet_links and not page.alternates

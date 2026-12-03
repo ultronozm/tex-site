@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Show a ring on index counts when ordinary exercises are complete and review
+  problems remain, and a filled dot when both are complete.  Include review
+  progress in the sheet header and accessible count names.
+
 ## 1.5.0 (2026-12-03)
 
 - Add `modules.exercises.aliases` to carry reader progress when exercises
