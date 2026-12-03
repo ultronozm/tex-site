@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 (2026-12-03)
 
 - Mark complete index counts with a gold star: outlined when ordinary
   exercises are complete and review problems remain, filled when every problem
