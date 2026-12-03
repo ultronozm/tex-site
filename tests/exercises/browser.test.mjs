@@ -212,7 +212,8 @@ test("a built chapter split preserves saved progress through aliases, sync, and 
     const label = "pr:one";
     const oldId = "old.tex#" + label;
     const newId = "moved.tex#" + label;
-    const earlierId = "earlier.tex#" + label;
+    const finalId = "final.tex#" + label;
+    const oldTag = "2222", newTag = "2223", earlierTag = "2224", finalTag = "2225";
     const tex = label => String.raw`\documentclass{article}
 \newtheorem{problem}{Problem}
 \title{Exercises}
@@ -228,14 +229,17 @@ test("a built chapter split preserves saved progress through aliases, sync, and 
 <svg><g data-flowchart-progress='[["${id}"]]'><title>Chapter progress</title></g></svg>
 #+end_export
 `;
-    const config = {site: {id: namespace.slice(0, -1)}, modules: {exercises: {
-      documents: ["*"], sync: {endpoint: origin}, feedback: {providers: ["openai"]},
-    }}};
+    const config = {site: {id: namespace.slice(0, -1)}, modules: {
+      "stable-tags": {},
+      exercises: {documents: ["*"], sync: {endpoint: origin}, feedback: {providers: ["openai"]}},
+    }};
     await run("git", "init", "-q");
     await write("old.tex", tex(label));
     await write("index.org", index("old", oldId));
     await write("config.json", JSON.stringify(config));
-    await run("git", "add", "old.tex", "index.org", "config.json");
+    const retiredEarlier = `${earlierTag}\tearlier\t${label}\tretired\n`;
+    await write("tags.tsv", `${oldTag}\told\t${label}\n` + retiredEarlier);
+    await run("git", "add", "old.tex", "index.org", "config.json", "tags.tsv");
     await build();
 
     const worker = site();
@@ -257,12 +261,12 @@ test("a built chapter split preserves saved progress through aliases, sync, and 
     const reader = await openBrowser(t, built);
     const progressIds = browser => browser.evaluate("JSON.parse(document.querySelector('[data-progress-ids]').dataset.progressIds)");
     await reader.go(root + "old.html", mark(0));
-    assert.deepEqual(await progressIds(reader), [oldId]);
+    assert.deepEqual(await progressIds(reader), [oldTag, oldId]);
     const body = "A solution saved on the original sheet.";
     await seed(reader, {
-      [keyFor("done", oldId)]: "1",
-      [keyFor("solution", oldId)]: body,
-      [keyFor("feedback", oldId)]: JSON.stringify(feedback),
+      [keyFor("done", oldTag)]: "1",
+      [keyFor("solution", oldTag)]: body,
+      [keyFor("feedback", oldTag)]: JSON.stringify(feedback),
     });
     await reader.go(root + "index.html", syncPanel);
     await reader.click("[data-sync-create]");
@@ -271,14 +275,17 @@ test("a built chapter split preserves saved progress through aliases, sync, and 
 
     await write("old.tex", tex("pr:stays"));
     await write("moved.tex", tex(label));
-    await write("index.org", index("moved", newId));
+    await write("index.org", index("moved", oldTag));
+    const retiredOld = `${oldTag}\told\t${label}\tretired -> ${newTag}\n`;
+    await write("tags.tsv", retiredOld + retiredEarlier + `${newTag}\tmoved\t${label}\n`);
     config.modules.exercises.aliases = "moves.tsv";
     await write("config.json", JSON.stringify(config));
-    await write("moves.tsv", `# A chapter split\n${newId}\t${oldId}\t${earlierId}\t${oldId}\n`);
+    const firstSplit = `# A chapter split\n${newId}\t${oldTag}\t${oldId}`;
+    await write("moves.tsv", firstSplit + "\n");
     await run("git", "add", "moved.tex", "moves.tsv");
     await build();
     assert.match((await build()).stdout, /TeX files to build: \(none\)/);
-    const expected = [newId, oldId, earlierId];
+    const expected = [newTag, newId, oldTag, oldId];
 
     await reader.go(root + "moved.html", ".feedback-menu");
     await until(async () => (await writeCalls(reader)).some(([, key]) => key === syncedKey), "Passive sync did not finish");
@@ -297,7 +304,7 @@ test("a built chapter split preserves saved progress through aliases, sync, and 
     }})`);
     await reader.button("Copy feedback prompt");
     const prompt = await until(() => reader.evaluate("window.copiedPrompt"), "Moved exercise prompt was not copied");
-    assert.ok(prompt.includes(`% End problem: ${newId}`));
+    assert.ok(prompt.includes(`% End problem: ${newTag}`));
     assert.deepEqual((await writeCalls(reader)).filter(([, key]) => isProgressKey(key)), []);
 
     await reader.go(root + "index.html", syncPanel);
@@ -310,9 +317,9 @@ test("a built chapter split preserves saved progress through aliases, sync, and 
     assert.equal(await reader.text("a[data-sheet-progress] + .progress-count"), "1/1");
     assert.equal(await reader.text("[data-flowchart-progress] title"), "Chapter progress (1 of 1 done)");
     const backup = await exported(reader);
-    assert.deepEqual(backup.done, [oldId]);
-    assert.deepEqual(backup.solutions, {[oldId]: body});
-    assert.deepEqual(backup.feedback, {[oldId]: feedback});
+    assert.deepEqual(backup.done, [oldTag]);
+    assert.deepEqual(backup.solutions, {[oldTag]: body});
+    assert.deepEqual(backup.feedback, {[oldTag]: feedback});
     assert.deepEqual((await writeCalls(reader)).filter(([, key]) => isProgressKey(key)), []);
     assert.equal(worker.writes.length, 1);
 
@@ -320,39 +327,78 @@ test("a built chapter split preserves saved progress through aliases, sync, and 
     await reader.click(mark(0));
     for (const id of expected) assert.equal(await reader.stored(keyFor("done", id)), null);
     await reader.click(mark(0));
-    assert.equal(await reader.stored(keyFor("done", newId)), "1");
+    assert.equal(await reader.stored(keyFor("done", newTag)), "1");
     await reader.click(edit(0));
     const edited = "Edited on the moved sheet.";
     await reader.fill(textarea(0), edited);
-    assert.equal(await reader.stored(keyFor("solution", newId)), edited);
-    assert.equal(await reader.stored(keyFor("solution", oldId)), null);
+    assert.equal(await reader.stored(keyFor("solution", newTag)), edited);
+    assert.equal(await reader.stored(keyFor("solution", oldTag)), null);
     await reader.go(root + "index.html", syncPanel);
     await syncNow(reader);
 
     const second = await openBrowser(t, built);
     await second.go(root + "index.html", syncPanel);
     await importBackup(second, backup);
-    assert.equal(await second.stored(keyFor("solution", newId)), body);
-    assert.deepEqual(JSON.parse(await second.stored(keyFor("feedback", newId))), feedback);
+    assert.equal(await second.stored(keyFor("solution", newTag)), body);
+    assert.deepEqual(JSON.parse(await second.stored(keyFor("feedback", newTag))), feedback);
     await seed(second, {});
     await second.go(root + "index.html", syncPanel);
     await second.fill("#workbook-sync-code", code);
     await second.click('[name="submitCode"]');
     await until(() => second.stored(codeKey), "The second profile could not sync");
-    assert.equal(await second.stored(keyFor("done", oldId)), null);
-    assert.equal(await second.stored(keyFor("done", newId)), "1");
-    assert.equal(await second.stored(keyFor("solution", oldId)), null);
-    assert.equal(await second.stored(keyFor("solution", newId)), edited);
-    assert.deepEqual(JSON.parse(await second.stored(keyFor("feedback", oldId))), feedback);
-    assert.deepEqual([...reader.errors, ...second.errors], []);
+    assert.equal(await second.stored(keyFor("done", oldTag)), null);
+    assert.equal(await second.stored(keyFor("done", newTag)), "1");
+    assert.equal(await second.stored(keyFor("solution", oldTag)), null);
+    assert.equal(await second.stored(keyFor("solution", newTag)), edited);
+    assert.deepEqual(JSON.parse(await second.stored(keyFor("feedback", oldTag))), feedback);
 
-    // Changing only the TSV must revalidate carried sheets and block deployment on a typo.
-    await write("moves.tsv", `moved.tex#pr:typo\t${oldId}\n`);
+    // A TSV-only edit updates the sheet, listing, and flowchart.
+    await write("moves.tsv", firstSplit + `\t${earlierTag}\n`);
+    assert.match((await build()).stdout, /TeX files to build: .*moved\.tex/);
+    const expanded = [...expected, earlierTag];
+    await second.go(root + "index.html", syncPanel);
+    assert.deepEqual(await second.evaluate(`[
+      JSON.parse(document.querySelector("a[data-sheet-progress]").dataset.sheetProgress),
+      JSON.parse(document.querySelector("[data-flowchart-progress]").dataset.flowchartProgress),
+    ]`), [[expanded], [expanded]]);
+    const listing = JSON.parse(await readFile(join(cwd, "listing.json"), "utf8"));
+    assert.deepEqual(listing.find(entry => entry.file === "moved").sheetProgress, [expanded]);
+
+    await write("moves.tsv", `${newId}\tmoved.tex#pr:typo\n`);
+    await assert.rejects(build(), error => {
+      assert.equal(error.code, 2);
+      assert.match(error.stderr, /no previous progress ID.*moved\.tex#pr:typo/);
+      return true;
+    });
+    await write("moves.tsv", `moved.tex#pr:typo\t${oldTag}\n`);
     await assert.rejects(build(), error => {
       assert.equal(error.code, 2);
       assert.match(error.stderr, /unknown NEW-ID.*moved\.tex#pr:typo/);
       return true;
     });
+
+    // Retire the primary tag from the first split and move the problem again.
+    await run("git", "rm", "-f", "moved.tex");
+    await write("final.tex", tex(label));
+    await write("index.org", index("final", newTag));
+    await write("tags.tsv", retiredOld + retiredEarlier +
+      `${newTag}\tmoved\t${label}\tretired -> ${finalTag}\n${finalTag}\tfinal\t${label}\n`);
+    await write("moves.tsv", [finalId, ...expanded].join("\t") + "\n");
+    await run("git", "add", "final.tex");
+    await build();
+    await second.go(root + "final.html", mark(0));
+    assert.deepEqual(await progressIds(second), [finalTag, finalId, ...expanded]);
+    assert.equal(await second.evaluate(`document.querySelector(${JSON.stringify(mark(0))}).getAttribute("aria-pressed")`), "true");
+    await second.click(edit(0));
+    assert.equal(await editorValue(second), edited);
+    assert.deepEqual([...reader.errors, ...second.errors], []);
+
+    delete config.modules.exercises.aliases;
+    await write("config.json", JSON.stringify(config));
+    await build();
+    assert.equal(JSON.parse(await readFile(join(cwd, "tex-site/build.json"), "utf8")).exerciseAliasesSha256, null);
+    await second.go(root + "final.html", mark(0));
+    assert.deepEqual(await progressIds(second), [finalTag, finalId]);
   });
 
 test("offline edits stamp full keys, normalize aliases, and survive rollback and backup exchange",

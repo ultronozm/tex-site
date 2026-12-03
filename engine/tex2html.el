@@ -250,12 +250,16 @@ whatever its caption holds."
   "<span\\b[^>]* class=\"math display\"[^>]*>"
   "Opening tag of a display equation in Pandoc's HTML.")
 
+(defun tex2html--html-attribute-regexp (name)
+  "Match attribute NAME, capturing the quoted value and its contents."
+  (concat "[[:space:]]" (regexp-quote name) "[[:space:]]*=[[:space:]]*"
+          "\\(\"\\([^\"]*\\)\"\\|'\\([^']*\\)'\\)"))
+
 (defun tex2html-html-attribute (name tag)
-  "Return the escaped value of double-quoted attribute NAME in TAG, or nil."
+  "Return the escaped value of quoted attribute NAME in TAG, or nil."
   (save-match-data
-    (when (string-match (concat "[[:space:]]" (regexp-quote name)
-                                "=\"\\([^\"]*\\)\"") tag)
-      (match-string 1 tag))))
+    (when (string-match (tex2html--html-attribute-regexp name) tag)
+      (or (match-string 2 tag) (match-string 3 tag)))))
 
 (defun tex2html--display-rows (end outer rows-p)
   "Read a display up to END, with optional OUTER environment.

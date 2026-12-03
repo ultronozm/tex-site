@@ -42,12 +42,13 @@
              "\"exercises\":{\"documents\":[\"*\"],\"aliases\":\"moves.tsv\"}}}"))
     (tex2html-test--write "tags.tsv"
                          (concat "2222\tnew\ttagged\n2223\tnew\treused\tretired\n"
-                                 "2224\tnew\treused\n"))
+                                 "2224\tnew\treused\n2225\told\ttagged\tretired -> 2222\n"
+                                 "2226\tother\ttagged\tretired -> 2222\n2227\tnew\tcustom\n"))
     (tex2html-test--write
      "moves.json"
      (json-encode [["new.tex#plain&simple" "old.tex#plain&simple" "earlier.tex#plain&simple"
                     "old.tex#plain&simple" "new.tex#plain&simple"]
-                   ["new.tex#tagged" "old.tex#tagged" "new.tex#tagged"]
+                   ["new.tex#tagged" "2225" "old.tex#tagged" "new.tex#tagged"]
                    ["earlier.tex#custom" "first.tex#custom"]
                    ["new.tex#custom" "second.tex#custom"]
                    ["earlier.tex#custom" "third.tex#custom" "second.tex#custom"]
@@ -58,11 +59,11 @@
                     "<div id=\"plain&amp;simple\" class=\"problem\"><p><strong>Problem 1</strong></p></div>"
                     "<div id=\"tagged\" class=\"problem\"><p><strong>Problem 2</strong></p></div>"
                     "<div id=\"custom\" class=\"problem\"\n"
-                    "data-progress-ids=\"[&quot;custom&quot;, &quot;earlier.tex#custom&quot;]\">"
+                    "data-progress-ids = '[\"custom\", \"earlier.tex#custom\"]'>"
                     "<p><strong>Problem 3</strong></p></div>"
                     "<div id=\"reused\" class=\"problem\"><p><strong>Problem 4</strong></p></div>"))
              (expected [["new.tex#plain&simple" "old.tex#plain&simple" "earlier.tex#plain&simple"]
-                        ["2222" "new.tex#tagged" "old.tex#tagged"]
+                        ["2222" "new.tex#tagged" "2225" "old.tex#tagged"]
                         ["custom" "earlier.tex#custom" "first.tex#custom" "second.tex#custom" "third.tex#custom"]
                         ["2224" "old.tex#reused"]])
              (html (tex2html-test--page "new.tex" body)))
@@ -76,4 +77,22 @@
                                          ["tagged" "Problem 2"]
                                          ["custom" "Problem 3"]
                                          ["reused" "Problem 4"]]))))
-        (should (string-search "data-progress-base-count=\"2\"" html))))))
+        (should (string-search "data-progress-base-count=\"2\"" html))
+        (should (string-search "tag/2227.html" html))
+        (with-temp-buffer
+          (insert html)
+          (should (= (how-many "data-progress-ids[[:space:]]*=" (point-min) (point-max)) 4)))))))
+
+(ert-deftest tex2html-exercise-progress-without-alias-option ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json" "{\"modules\":{\"exercises\":{\"documents\":[\"*\"]}}}")
+    (tex2html-test--write "moves.json" "[[\"sheet.tex#one\",\"2222\"]]")
+    (let ((process-environment (copy-sequence process-environment))
+          (body (concat "<div id=\"one\" class=\"problem\"></div>"
+                        "<div id=\"two\" class=\"problem\" data-progress-ids='[\"custom\"]'></div>")))
+      (setenv "TEX_SITE_EXERCISE_ALIASES")
+      (let ((html (tex2html-test--page "sheet.tex" body)))
+        (should (string-search "data-progress-ids=\"[&quot;sheet.tex#one&quot;]\"" html))
+        (should (string-search "data-progress-ids='[\"custom\"]'" html))
+        (setenv "TEX_SITE_EXERCISE_ALIASES" (expand-file-name "moves.json"))
+        (should (equal html (tex2html-test--page "sheet.tex" body)))))))

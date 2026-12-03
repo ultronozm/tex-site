@@ -10,12 +10,15 @@ import re
 from urllib.parse import quote
 
 from tex_site_collection import read_collection, site_path
+from tex_site_config import warn
+from tex_site_tags import TAG, sheet_key
 
 
 ALTERNATE = re.compile(r'<link rel="alternate" type="text/plain"[^>]*>\n')
 COMMENTS = re.compile(r"(?m)(?<!\\)((?:\\\\)*)%[^\n]*(?:\n|$)")
 DEFINITIONS = re.compile(r"(?m)^\\(?:title\{|(?:re|new|provide)command\b|DeclareMathOperator\b).*$")
 PROGRESS_ID = re.compile(r"[^/#\\\x00-\x1f]+\.tex#[^#\s\x00-\x1f]+")
+OLD_ID = re.compile(rf"(?:{PROGRESS_ID.pattern}|{TAG})")
 ATTRIBUTE = re.compile(r"""([^\s=<>/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?""")
 
 
@@ -39,11 +42,67 @@ def read_aliases(root, name):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         ids = line.split("\t")
-        if len(ids) < 2 or not all(PROGRESS_ID.fullmatch(id) for id in ids):
+        if (len(ids) < 2 or not PROGRESS_ID.fullmatch(ids[0])
+                or not all(OLD_ID.fullmatch(id) for id in ids[1:])):
             raise AliasError(f"{location}: {name}:{number}: expected NEW-ID<TAB>OLD-ID "
-                             "with IDs of the form FILE.tex#label")
+                             "(FILE.tex#label, or a bare stable tag for an OLD-ID)")
         rows.append(ids)
     return raw, rows
+
+
+def validate_alias_tags(rows, tags):
+    if tags is None:
+        return
+    for id in sorted({id for _, *old in rows for id in old if "#" not in id}):
+        if id not in tags.entries or not tags.entries[id].status:
+            raise AliasError(f"modules.exercises.aliases: OLD-ID {id!r} must be a retired registry tag")
+
+
+def registry_progress_id(id, tags, registered_labels):
+    if "#" not in id:
+        return id in tags.entries
+    file, label = id.split("#", 1)
+    return (sheet_key(file), label) in registered_labels
+
+
+def progress_array_ids(arrays):
+    if isinstance(arrays, list):
+        for ids in arrays:
+            if isinstance(ids, list):
+                yield from (id for id in ids if isinstance(id, str))
+
+
+class PublishedProgress(HTMLParser):
+    """Collect IDs from previously published exercise and index progress arrays."""
+
+    def __init__(self, html):
+        super().__init__()
+        self.ids = set()
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        for name, value in attrs:
+            if value is not None and name in {
+                    "data-progress-ids", "data-sheet-progress", "data-flowchart-progress"}:
+                try:
+                    arrays = json.loads(value)
+                except ValueError:
+                    continue
+                self.ids.update(progress_array_ids([arrays] if name == "data-progress-ids" else arrays))
+
+
+def published_progress_ids(page, contents):
+    if page != "listing.json":
+        return PublishedProgress(contents).ids
+    try:
+        listing = json.loads(contents)
+    except ValueError:
+        return set()
+    if not isinstance(listing, list):
+        return set()
+    return {id for entry in listing if isinstance(entry, dict)
+            for id in progress_array_ids(entry.get("sheetProgress"))}
 
 
 def exercise_documents(documents, options):
@@ -95,7 +154,7 @@ class Sheet(HTMLParser):
                                          int(attributes.get("data-progress-base-count", len(ids)))))
 
 
-def validate_aliases(documents, options, rows, *, require_targets=True):
+def validate_aliases(documents, options, rows, *, tags=None, require_targets=True):
     """Check that every alias belongs to exactly one problem across the site.
 
     Return the final ID arrays by lookup ID for updating custom flowcharts.
@@ -108,6 +167,7 @@ def validate_aliases(documents, options, rows, *, require_targets=True):
     owners = {}
     flowchart_ids = {}
     environments = set(options.get("environments", ["problem", "exercise"]))
+    retired = {(entry.sheet, entry.label) for entry in tags.entries.values() if entry.status} if tags else set()
     for name in sorted(documents):
         page = Path(name).with_suffix(".html")
         try:
@@ -128,6 +188,9 @@ def validate_aliases(documents, options, rows, *, require_targets=True):
                     raise AliasError(f"modules.exercises.aliases: NEW-ID {id!r} matches both "
                                      f"{matches[id]!r} and {default_id!r}")
                 matches[id] = default_id
+                if id == default_id and (sheet_key(name), problem.label) in retired:
+                    warn(f"modules.exercises.aliases: NEW-ID {id!r} matches by filename and label, "
+                         "but that location has a retired registry tag")
                 absent = destinations[id].difference(problem.ids)
                 if absent:
                     raise AliasError(f"modules.exercises.aliases: {default_id!r} is missing OLD-ID(s): "
@@ -150,9 +213,10 @@ def validate_aliases(documents, options, rows, *, require_targets=True):
 class Flowcharts(HTMLParser):
     """Find flowchart attributes and replace their values in place."""
 
-    def __init__(self, html, ids):
+    def __init__(self, html, ids, page):
         super().__init__()
         self.ids = ids
+        self.page = page
         self.line_offsets = [0, *(match.end() for match in re.finditer("\n", html))]
         self.edits = []
         self.feed(html)
@@ -169,6 +233,9 @@ class Flowcharts(HTMLParser):
         updated = []
         for ids in arrays:
             matches = {tuple(self.ids[id]) for id in ids if id in self.ids}
+            if len(matches) > 1:
+                warn(f"modules.exercises.aliases: {self.page}:{self.getpos()[0]}: "
+                     f"ambiguous flowchart progress array {ids!r}; leaving it unchanged")
             updated.append(list(matches.pop()) if len(matches) == 1 else ids)
         if arrays == updated:
             return
@@ -191,7 +258,7 @@ def update_flowcharts(page, ids):
         html = page.read_bytes().decode("utf-8")
         if "data-flowchart-progress" not in html.lower():
             return
-        edits = Flowcharts(html, ids).edits
+        edits = Flowcharts(html, ids, page).edits
     except ValueError as error:
         raise AliasError(f"modules.exercises.aliases: {page}: invalid flowchart progress data: {error}") from error
     if edits:

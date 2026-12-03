@@ -35,9 +35,10 @@ to select notes that read it.
 
 The plan rebuilds all eligible notes when `--all` is set or when build
 metadata is missing or differs in engine version (from `VERSION`), the
-engine and module content hash, raw config hash, enabled module names, or
-the hashes of files listed in `build.elisp`.  The engine hash includes sorted
-paths and file bytes under `engine/` and `modules/`, excluding VCS
+engine and module content hash, raw config hash, enabled module names,
+exercise alias TSV hash, or the hashes of files listed in `build.elisp`.
+The engine hash includes sorted paths and file bytes under `engine/`
+and `modules/`, excluding VCS
 administrative files and editor or filesystem junk.  A changed path matching
 `build.rebuildAllOn` also triggers a full rebuild.
 
@@ -173,7 +174,7 @@ Build in the content directory.
 | `--force FILE [FILE ...]` | Add one or more existing top-level TeX or Org files by filename or stem, even if excluded or untracked.  Repeat the flag to add more.  Default is no explicit files. |
 | `--since SHA` | Plan from changes since a Git commit or ref, or use `auto` for the previous snapshot's source commit.  Default is no base. |
 | `--previous REF` | Carry forward from this local Git ref.  Default is `origin/deploy` if available.  Use `--previous ""` to skip Git carry-forward. |
-| `--strict` | Fail on built-site link problems.  Off by default. |
+| `--strict` | Fail on built-site link problems or unverified old IDs in new exercise alias rows.  Off by default. |
 
 ### deploy
 

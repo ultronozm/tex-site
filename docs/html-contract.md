@@ -143,5 +143,6 @@ The rest of the keys are informative.
 | `documents` | Sorted buildable TeX and Org source filenames. |
 | `inputs` | TeX source filenames mapped to sorted recorded dependency paths. |
 | `exerciseContexts` | Generated feedback context filenames carried forward with their sheets. |
-| `exerciseAliasesSha256` | Hash of the configured alias TSV when present, for rebuilds after alias edits. |
+| `exerciseAliasesSha256` | Hash of the configured alias TSV, or `null` with aliases disabled. |
+| `exerciseAliasRows` | Parsed alias rows when aliases are enabled, for detecting new or edited rows. |
 | `failedDocuments` | Sorted filenames for note or per-note hook failures. |

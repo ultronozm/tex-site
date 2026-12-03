@@ -2,7 +2,8 @@
 """Exercise build planning and snapshot management without TeX."""
 
 import argparse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from html import unescape
 from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 import io
@@ -12,6 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -24,7 +26,8 @@ spec.loader.exec_module(cli)
 
 import tex_site_config as config_reader
 from tex_site_collection import CollectionError, read_collection
-from tex_site_exercises import AliasError, read_aliases, validate_aliases
+from tex_site_exercises import AliasError, read_aliases, update_flowcharts, validate_alias_tags, validate_aliases
+from tex_site_tags import parse_registry
 
 
 def write(name, contents=""):
@@ -535,11 +538,11 @@ class RepositoryTest(unittest.TestCase):
 
     def test_exercise_alias_input_is_validated_and_invalidates_the_build(self):
         relative = "settings/moves.tsv"
-        write(relative, " # A comment\n\nnew sheet.tex#ex:α\told.tex#ex:α\tolder.tex#ex:α\n")
+        write(relative, " # A comment\n\nnew sheet.tex#ex:α\t2222\told.tex#ex:α\tolder.tex#ex:α\n")
         config = {"modules": {"exercises": {"documents": ["*"], "aliases": relative}}}
         with cli.build_environment(None) as (env, temporary):
             first, rows = cli.prepare_aliases(config, env, temporary)
-            self.assertEqual(rows, [["new sheet.tex#ex:α", "old.tex#ex:α", "older.tex#ex:α"]])
+            self.assertEqual(rows, [["new sheet.tex#ex:α", "2222", "old.tex#ex:α", "older.tex#ex:α"]])
             self.assertEqual(json.loads(Path(env["TEX_SITE_EXERCISE_ALIASES"]).read_bytes()), rows)
             write(relative, "new sheet.tex#ex:α\told.tex#ex:α\n")
             second, _ = cli.prepare_aliases(config, env, temporary)
@@ -561,13 +564,83 @@ class RepositoryTest(unittest.TestCase):
             with self.assertRaisesRegex(AliasError, "within the site"):
                 read_aliases(Path.cwd(), str(link))
         for row in ("new.tex#one", "new.tex#one\t", "new.tex#one\told.tex#", "new.tex#one\told#one",
-                    "new.tex#one\tsub/old.tex#one", "new.tex#one\told.tex#two words"):
+                    "new.tex#one\tsub/old.tex#one", "new.tex#one\told.tex#two words", "2222\told.tex#one"):
             with self.subTest(row=row), self.assertRaisesRegex(AliasError, r"moves\.tsv:2: expected NEW-ID"):
                 write(relative, "# Comment\n" + row + "\n")
                 read_aliases(Path.cwd(), relative)
         Path(relative).write_bytes(b"\xff")
         with self.assertRaisesRegex(AliasError, "utf-8"):
             read_aliases(Path.cwd(), relative)
+
+    def test_removing_exercise_aliases_invalidates_a_matching_build_identity(self):
+        write("note.tex")
+        write("config.json", '{"site":{"id":"test"},"modules":{"exercises":{"documents":["*"]}}}')
+        self.commit("Site without aliases")
+        write("note.pdf")
+        identity = cli.build_identity(*cli.read_config())
+        args = argparse.Namespace(force=[], all=False, since=None, previous="", fresh=False, strict=False)
+        with patch.object(cli, "build_tex") as build_tex, patch.object(cli, "copy_assets", return_value=None), \
+                patch.object(cli, "make_index", return_value=True), patch.object(cli, "check_links"):
+            for key, expected in (({"exerciseAliasesSha256": "former hash"}, ["note.tex"]), ({}, [])):
+                with self.subTest(previous=key):
+                    cli.write_metadata({**identity, **key})
+                    self.assertEqual(cli.build(args), 0)
+                    self.assertEqual(build_tex.call_args.args[0], expected)
+                    self.assertIsNone(cli.read_metadata()["exerciseAliasesSha256"])
+
+    def test_exercise_alias_history_checks_only_new_rows(self):
+        write("former.tex", "\\label{from-base}\n% \\label{commented-out}\n")
+        base = self.commit("Original labels")
+        cli.git("checkout", "-qb", "deploy")
+        write("former.html", '<div data-progress-ids=\'["former.tex#from-sheet"]\'></div>')
+        write("index.html", '<a data-sheet-progress=\'[["former.tex#from-index"]]\'></a>')
+        write("listing.json", '[{"sheetProgress":[["former.tex#from-listing"]]}]')
+        deploy = self.commit("Old deployment")
+        cli.git("checkout", "-q", "main")
+        Path("former.tex").unlink()
+        write("other.tex", "\\label{commented-out}\n")
+        tags = SimpleNamespace(entries=parse_registry("2222\tformer\tfrom-registry\tretired", "tags.tsv"))
+        row = ["new.tex#one", "former.tex#from-base", "former.tex#from-sheet", "former.tex#from-index",
+               "former.tex#from-listing", "former.tex#from-registry", "2222"]
+        cli.check_alias_history([row], {}, deploy, None, base, tags, True)
+
+        row.append("former.tex#commented-out")
+        with redirect_stderr(io.StringIO()) as stderr:
+            cli.check_alias_history([row], {}, deploy, None, base, tags, False)
+        self.assertIn("Warning:", stderr.getvalue())
+        self.assertIn("'former.tex#commented-out'", stderr.getvalue())
+        with self.assertRaisesRegex(AliasError, "former.tex#commented-out"):
+            cli.check_alias_history([row], {}, deploy, None, base, tags, True)
+        cli.check_alias_history([row], {"exerciseAliasRows": [row]}, None, None, None, tags, True)
+        with self.assertRaisesRegex(AliasError, "former.tex#commented-out"):
+            cli.check_alias_history([["later.tex#one", *row[1:]]], {"exerciseAliasRows": [row]},
+                                    deploy, None, base, tags, True)
+
+    def test_exercise_aliases_require_retired_old_tags_and_warn_on_reused_destinations(self):
+        tags = SimpleNamespace(entries=parse_registry(
+            "2222\told\tone\tretired -> 2223\n2223\tnew\tone\n2224\tnew\tone\tretired\n",
+            "tags.tsv"))
+        for id in ("2223", "2225"):
+            with self.subTest(id=id), self.assertRaisesRegex(AliasError, f"{id!r} must be a retired registry tag"):
+                validate_alias_tags([["new.tex#one", id]], tags)
+        rows = [["new.tex#one", "2222"]]
+        validate_alias_tags(rows, tags)
+        write("new.html", '<meta name="tex-site:source" content="new.tex">'
+              '<div class="problem" id="one" data-progress-base-count="1" '
+              'data-progress-ids=\'["2223","2222"]\'></div>')
+        with redirect_stderr(io.StringIO()) as stderr:
+            validate_aliases({"new.tex"}, {"documents": ["*"]}, rows, tags=tags)
+        self.assertIn("NEW-ID 'new.tex#one' matches by filename and label", stderr.getvalue())
+
+    def test_flowcharts_warn_on_ambiguous_arrays_and_update_unambiguous_ones(self):
+        page = Path("index.html")
+        write(page, """<g data-flowchart-progress='[["old.tex#one","old.tex#two"],["old.tex#one"]]'></g>""")
+        with redirect_stderr(io.StringIO()) as stderr:
+            update_flowcharts(page, {"old.tex#one": ["new.tex#one", "old.tex#one"],
+                                     "old.tex#two": ["new.tex#two", "old.tex#two"]})
+        self.assertIn("index.html:1: ambiguous flowchart progress array", stderr.getvalue())
+        self.assertIn('[["old.tex#one","old.tex#two"],["new.tex#one","old.tex#one"]]',
+                      unescape(page.read_text()))
 
     def test_exercise_aliases_reject_unmatched_destinations_and_shared_keys(self):
         options = {"documents": ["*"]}

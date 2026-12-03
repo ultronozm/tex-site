@@ -23,9 +23,12 @@ from tex_site_chapters import chapter_changes, chapters_output, stale_message, w
 from tex_site_collection import CollectionError, site_path
 from tex_site_config import ConfigError, MODULES, read_config, warn
 from tex_site_exercises import (AliasError, exercise_documents, feedback_options, index_chapter_pages,
-                                publish_context, read_aliases, update_flowcharts, validate_aliases)
+                                publish_context, published_progress_ids, read_aliases,
+                                registry_progress_id, update_flowcharts, validate_alias_tags,
+                                validate_aliases)
 from tex_site_search import publish_search, search_artifact
-from tex_site_tags import Registry, TagError, check_revisions, render as render_tags
+from tex_site_tags import (LABEL_AT, Registry, TagError, check_revisions, render as render_tags,
+                           structural_source)
 
 
 INSTALL = Path(__file__).resolve().parent.parent
@@ -645,6 +648,62 @@ def prepare_aliases(config, env, temporary):
     return digest(raw), rows
 
 
+def snapshot_progress(ref, directory):
+    """Yield the preceding snapshot's progress IDs, starting with the index."""
+    if directory is not None:
+        paths = {path.name for path in directory.glob("*.html") if path.is_file()}
+    elif ref:
+        paths = git_paths("ls-tree", "-r", "-z", "--name-only", ref)
+        paths = {name for name in paths if "/" not in name and name.endswith(".html")}
+    else:
+        return
+    for name in ("listing.json", "index.html", *sorted(paths - {"index.html"})):
+        if directory is None:
+            result = git("show", f"{ref}:./{name}", check=False)
+            if result.returncode:
+                continue
+            contents = result.stdout
+        else:
+            page = directory / name
+            if not page.is_file():
+                continue
+            contents = page.read_text(encoding="utf-8", errors="surrogateescape")
+        yield from published_progress_ids(name, contents)
+
+
+def check_alias_history(rows, previous, ref, directory, base, tags, strict):
+    """Check newly introduced rows against the previous snapshot and source tree."""
+    old_rows = previous.get("exerciseAliasRows", [])
+    known = {tuple(row) for row in old_rows if isinstance(row, list)
+             and all(isinstance(id, str) for id in row)} if isinstance(old_rows, list) else set()
+    missing = {id for row in rows if tuple(row) not in known for id in row[1:]}
+    if tags is not None:
+        labels = {(entry.sheet, entry.label) for entry in tags.entries.values() if entry.label}
+        missing = {id for id in missing if not registry_progress_id(id, tags, labels)}
+    for id in snapshot_progress(ref, directory) if missing else ():
+        missing.discard(id)
+        if not missing:
+            return
+    if base and missing:
+        labels_by_file = {}
+        for id in sorted(missing):
+            file, separator, label = id.partition("#")
+            if not separator:
+                continue
+            if file not in labels_by_file:
+                contents = git("show", f"{base}:./{file}", check=False)
+                labels_by_file[file] = (set(LABEL_AT.findall(structural_source(contents.stdout)))
+                                        if contents.returncode == 0 else set())
+            if label in labels_by_file[file]:
+                missing.remove(id)
+    if missing:
+        message = ("modules.exercises.aliases: no previous progress ID, registry entry, or base label for OLD-ID(s): "
+                   + ", ".join(repr(id) for id in sorted(missing)))
+        if strict:
+            raise AliasError(message)
+        warn(message)
+
+
 def build_site(args, previous_dir, preview_changes, env, temporary):
     previous_ref = args.previous
     if args.fresh:
@@ -669,8 +728,7 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
         if not hook(command, env):
             raise SiteError(f"before hook failed: {command}")
     aliases_sha256, aliases = prepare_aliases(config, env, temporary)
-    if aliases_sha256 is not None:
-        identity["exerciseAliasesSha256"] = aliases_sha256
+    identity["exerciseAliasesSha256"] = aliases_sha256
     rebuild = (temporary / "rebuild.txt").read_text(encoding="utf-8").splitlines()
     tracked = git_paths("ls-files", "-z", "--cached")
     documents = buildable(config, tracked)
@@ -693,6 +751,19 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
             warn(f"untagged {sheet} {label or '(chapter)'}; run tex-site tags assign")
         old_tags = previous.get("stableTagRows", {})
         rebuild.extend(tags.changed_sheets(old_tags, tags.annotations()))
+    if aliases:
+        validate_alias_tags(aliases, tags)
+        alias_ref = git_commit(previous_ref) if args.fresh else ref
+        alias_previous = previous
+        if args.fresh and alias_ref:
+            alias_previous = parse_metadata(git("show", f"{alias_ref}:./{METADATA}", check=False).stdout)
+        alias_directory = previous_dir
+        if alias_directory is None and not alias_ref and previous:
+            alias_directory = Path(".")
+        base = env["TEX_SITE_BASE_SHA"]
+        if not base and isinstance(source := alias_previous.get("sourceCommit"), str):
+            base = git_commit(source)
+        check_alias_history(aliases, alias_previous, alias_ref, alias_directory, base, tags, args.strict)
     prune_orphans(previous, documents, protected)
     selected = plan(args, config, identity, previous, documents,
                     filter(None, map(str.strip, rebuild)), preview_changes)
@@ -751,7 +822,7 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
         if failed_sheets:
             raise AliasError("modules.exercises.aliases: cannot validate progress IDs after a failed sheet build: "
                              + ", ".join(sorted(failed_sheets)))
-        flowchart_ids = validate_aliases(alias_documents, exercise_options, aliases)
+        flowchart_ids = validate_aliases(alias_documents, exercise_options, aliases, tags=tags)
     for path in old_contexts | built_contexts:
         if path not in contexts and not protected(path) and not path.is_dir():
             path.unlink(missing_ok=True)
@@ -800,6 +871,8 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     published_contexts = sorted(path.as_posix() for path in contexts if path.is_file())
     if published_contexts:
         identity["exerciseContexts"] = published_contexts
+    if aliases_sha256 is not None:
+        identity["exerciseAliasRows"] = aliases
     identity["documents"] = sorted(documents)
     identity["inputs"] = {name: paths for name, paths in inputs.items() if name in documents}
     identity["failedDocuments"] = sorted(failures)
@@ -960,17 +1033,20 @@ def convert(args):
     if file.parent != Path(".") or file.suffix != ".tex" or not file.is_file():
         raise SiteError("convert expects an existing top-level .tex file")
     config, _ = read_config()
+    tags = None
     if "stable-tags" in config.get("modules", {}):
         documents = buildable(config, git_paths("ls-files", "-z", "--cached")) | {file.name}
-        check_revisions(Registry(config, documents), (git_commit("HEAD"),))
+        tags = Registry(config, documents)
+        check_revisions(tags, (git_commit("HEAD"),))
     with build_environment(None) as (env, temporary):
         aliases_sha256, aliases = prepare_aliases(config, env, temporary)
+        validate_alias_tags(aliases, tags)
         if not compile_tex(file.name, env) or not convert_tex(file.name, env):
             file.with_suffix(".aux").unlink(missing_ok=True)
             return 1
         exercise_options = config.get("modules", {}).get("exercises", {})
         if aliases_sha256 is not None and exercise_documents({file.name}, exercise_options):
-            flowchart_ids = validate_aliases({file.name}, exercise_options, aliases, require_targets=False)
+            flowchart_ids = validate_aliases({file.name}, exercise_options, aliases, tags=tags, require_targets=False)
         else:
             flowchart_ids = {}
         options = feedback_options(config, file.name)
@@ -1117,7 +1193,8 @@ def main():
                                  "commit of the previous snapshot")
             command.add_argument("--previous", default="origin/deploy", metavar="REF",
                                  help="previous snapshot (default: origin/deploy, empty to disable)")
-            command.add_argument("--strict", action="store_true", help="fail on broken built-site links")
+            command.add_argument("--strict", action="store_true",
+                                 help="fail on broken built-site links or unverified exercise aliases")
         elif function is deploy:
             command.add_argument("--branch", default="deploy")
             command.add_argument("--push", action="store_true")

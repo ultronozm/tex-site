@@ -113,25 +113,52 @@ origin can access browser storage.
    the new file in the exercises module's `documents` globs.
 2. Set `"aliases": "exercise-aliases.tsv"` in `modules.exercises` and add a
    row to that file.  Use literal tabs between the new ID and each old ID.
+   If the old problem had a stable tag, retire it in the registry and list
+   the old tag first, followed by the old filename and label.  For an
+   untagged problem, omit the tag column.
 
    ```tsv
-   chapter-part-2.tex#prob:roots	chapter.tex#prob:roots
+   chapter-part-2.tex#prob:roots	2ABC	chapter.tex#prob:roots
    ```
 
+3. Publish the split and ask readers to reload any open workbook tabs before
+   editing.  If a reader has already saved a solution under the new ID, a
+   later edit from a tab still running the old page saves under the old ID.
+   The moved page displays the first nonempty solution in its ID array, so
+   the new ID's solution can hide the old tab's edit.  JSON progress backups
+   can include both saved records, and backups include the local copy that
+   sync keeps when it replaces a record.
+
 Commit the TSV with the site sources.  Each row has a destination followed
-by one or more old IDs, all of the form `FILE.tex#label`.  Blank lines and
-lines beginning with `#` after optional whitespace are ignored.  A row
-matches the exercise's current filename and label or an existing preset
-ID.  The build appends old IDs in file order after the default or preset
-IDs, skipping duplicates.  Unknown destinations and old keys shared by two
-exercises stop the build.
+by one or more old IDs.  Use `FILE.tex#label` for the destination and either
+`FILE.tex#label` or a bare stable tag for an old ID.  Labels containing
+whitespace cannot be used in the TSV.  Blank lines and lines beginning
+with `#` after optional whitespace are ignored.  A destination matches the
+exercise's current filename and label or an existing preset ID of that
+form.  The build appends old IDs in file order after the default or preset
+IDs, skipping duplicates.
+
+With stable tags enabled, a bare old tag must be retired in the registry.
+Progress aliases come from the TSV.  The registry's `retired -> TAG` syntax
+records a citation merge.  The build checks old IDs on each new or edited
+row against the previous deployment's progress arrays, the tag registry,
+and LaTeX labels at the Git base commit when available.  An unverified old
+ID triggers a warning, or stops the build with `--strict`.  Unknown
+destinations, old keys shared by two exercises, and any failed exercise
+sheet stop the build when aliases are configured.  If another exercise
+reuses an old filename and label, give that exercise a fresh label or
+preset it with a fresh progress ID so the old key can still follow the
+moved exercise.
 
 Readers can open the moved exercise and see their saved marks, solutions,
 and feedback under the old IDs.  The alias lookup itself leaves saved
 records in place until the reader changes them.  Keep the aliases for
 readers who may return later or import an older backup.  If you move an
 exercise again, use the latest ID as the destination and list all prior IDs
-on its row.
+on its row.  If you retire the destination exercise, remove its alias rows
+so they cannot attach to a later exercise that reuses its label.  The build
+warns when a destination matches by filename and label at a location with
+a retired tag.
 
 ### Sync setup
 
@@ -528,6 +555,8 @@ can preset attributes.  The exercises hook uses any preset `data-progress-ids`
 as its starting array, or supplies a default based on the source filename
 and label.  The build appends configured aliases to that array.  Index links
 use the expanded arrays, and the build updates corresponding custom
-`data-flowchart-progress` arrays.  Feedback uses the array for saved
-records and its first ID to locate the exercise in the TeX context.
+`data-flowchart-progress` arrays.  If a flowchart array names multiple
+moved exercises, the build warns and leaves that array alone.  Feedback
+uses the array for saved records and its first ID to locate the exercise
+in the TeX context.
 See the [public Elisp API](extending.md).

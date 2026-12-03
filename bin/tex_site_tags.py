@@ -203,6 +203,12 @@ def structural_source(tex):
     return LITERAL.sub(lambda m: m[0] if m["escaped"] == "%" else " ", tex)
 
 
+def sheet_key(name):
+    stem = Path(name).stem
+    denote = DENOTE_ID.match(stem)
+    return denote[1] if denote else stem
+
+
 def balanced(s, i, open_="{", close="}"):
     """If s[i] is OPEN_, return the index after its matching CLOSE."""
     if i >= len(s) or s[i] != open_:
@@ -365,8 +371,7 @@ class Registry:
             path = Path(name)
             if path.suffix != ".tex":
                 continue
-            match = DENOTE_ID.match(path.stem)
-            sheet = match[1] if match else path.stem
+            sheet = sheet_key(path)
             if sheet in self.files:
                 raise TagError(f"ambiguous sheet ID {sheet}: {path} and {self.files[sheet]}")
             self.files[sheet] = path

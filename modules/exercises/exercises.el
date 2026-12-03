@@ -61,9 +61,9 @@
               (when (and changed preset)
                 (save-excursion
                   (goto-char (- (point) (length tag)))
-                  (re-search-forward "[[:space:]]data-progress-ids=\"\\([^\"]*\\)\""
-                                     (+ (point) (length tag)))
-                  (replace-match encoded t t nil 1)))
+                  (when (re-search-forward (tex2html--html-attribute-regexp "data-progress-ids")
+                                           (+ (point) (length tag)) t)
+                    (replace-match (concat "\"" encoded "\"") t t nil 1))))
               (when (or (not preset) changed review)
                 (backward-char)
                 (unless preset
