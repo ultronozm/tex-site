@@ -90,18 +90,26 @@ progress array.
 
 Set `data-item-links` on a numbered theorem, definition, or exercise that
 has a copy-reference tool.  The attribute contains a JSON object with a
-button `label` and an ordered array of `links`.  A site can add the attribute
+tool `label` and an ordered array of `links`.  A site can add the attribute
 from a [`build.final` hook](config.md#shell-hooks).  HTML-escape the JSON when
 writing it into the attribute.
 
 ```html
-data-item-links='{"label":"Source","links":[{"text":"sum_even","href":"source.html#sum_even"},{"text":"sum_even_general","href":"source.html#sum_even_general","note":"Uses a more general hypothesis."}]}'
+data-item-links='{"label":"Source","links":[{"text":"sum_even","href":"source.html#sum_even"},{"text":"sum_even_general","href":"source.html#sum_even_general","mark":"≈","markHref":"#source-remark","markLabel":"How the source statement differs"}]}'
 ```
 
-The button opens a popover even for a single link.  Each link opens in a new
-tab.  An optional plain-text `note` follows its link and marks the row with “≈”.
-If a statement has additional LaTeX labels, the toolbar includes links
-attached to their anchors in the statement heading.
+With one entry, the tool is a link whose visible text is `label` and whose
+title and accessible name are `label: text`.  With several entries, the tool
+opens a popover with one declaration link per row.  Declaration links open in
+a new tab.  Supply `mark`, `markHref`, and `markLabel` together to add a small
+link after the declaration link.  The mark opens in the current tab and uses
+`markLabel` as its accessible name.
+
+Set `"afterDone": true` to show the tool only on an exercise marked done.
+The tool updates as the reader's progress changes, including in one-at-a-time
+mode.  The toolbar includes entries from additional LaTeX labels attached to
+anchors in the heading.  If any of those labels sets `afterDone`, the combined
+tool follows the same completion rule.
 
 ### Reader storage and backups
 

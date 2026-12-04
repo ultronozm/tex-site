@@ -125,13 +125,44 @@ async function checkCount(browser, selector, text, name, glyph) {
   assert.equal(await browser.accessibleName(selector), name);
 }
 
-test("numbered items can show links and close matches in a popover", {timeout: 30000}, async t => {
-  const exact = {text: "exact_lemma", href: "https://example.test/lean#L1"};
-  const close = {text: "close_lemma", href: "https://example.test/lean#L2", note: "Requires x < y & y > 0."};
+const exactLink = {text: "exact_lemma", href: "https://example.test/lean#L1"};
+const closeLink = {
+  text: "close_lemma", href: "https://example.test/lean#L2",
+  mark: "≈", markHref: "#source-remark", markLabel: "How the Lean statement differs",
+};
+
+test("a single statement link is an anchor with an optional separate mark", {timeout: 30000}, async t => {
+  const browser = await openBrowser(t, site({itemLinks: {
+    lemma: {label: "Lean", links: [exactLink]},
+    "pr:one": {label: "Lean", links: [closeLink]},
+  }}));
+  const exact = "#lemma a.item-links-label";
+  const close = problem(0) + " a.item-links-label";
+  const difference = problem(0) + " a.item-link-mark";
+  await browser.go(root + "sheet.html", exact);
+  for (const [selector, link] of [[exact, exactLink], [close, closeLink]]) {
+    const name = `Lean: ${link.text}`;
+    assert.deepEqual(await browser.evaluate(`(() => {
+      const {textContent, title, href, target, rel} = document.querySelector(${JSON.stringify(selector)});
+      return [textContent, title, href, target, rel];
+    })()`), ["Lean", name, link.href, "_blank", "noopener"]);
+    assert.equal(await browser.accessibleName(selector), name);
+  }
+  assert.equal(await browser.text(difference), "≈");
+  assert.equal(await browser.accessibleName(difference), closeLink.markLabel);
+  assert.equal(await browser.evaluate('document.querySelector(".item-links-button, .item-links-popover")'), null);
+  await browser.evaluate(`document.querySelector(${JSON.stringify(close)}).focus()`);
+  await browser.press("Tab");
+  assert.equal(await browser.evaluate('document.activeElement.matches(".item-link-mark")'), true);
+  await browser.press("Enter");
+  await until(() => browser.evaluate('location.hash === "#source-remark"'), "Mark did not navigate");
+  assert.deepEqual(browser.errors, []);
+});
+
+test("several links open a popover of declaration and mark links", {timeout: 30000}, async t => {
   const web = site({itemLinks: {
-    "pr:one": {label: "Lean", links: [exact]},
-    "pr:one-alias": {label: "Lean", links: [close]},
-    lemma: {label: "Lean", links: [exact]},
+    "pr:one": {label: "Lean", links: [exactLink]},
+    "pr:one-alias": {label: "Lean", links: [{...closeLink, note: "Old note text."}]},
   }});
   const browser = await openBrowser(t, web);
   const control = problem(0) + " .item-links-button";
@@ -144,21 +175,17 @@ test("numbered items can show links and close matches in a popover", {timeout: 3
   assert.deepEqual(await state(), [true, "false"]);
   assert.equal(await browser.evaluate(`${button}.getAttribute("aria-controls")`),
     await browser.evaluate(`${dialog}.id`));
-  assert.equal(await browser.evaluate(`Boolean(document.querySelector(${JSON.stringify(problem(1) + " .item-links-button")}))`), false);
 
   await browser.evaluate(`${button}.focus()`);
   await until(() => browser.evaluate(`getComputedStyle(${button}).opacity === "1"`), "Focused tool did not appear");
   await browser.clickTrusted(control);
   assert.deepEqual(await state(), [false, "true"]);
   assert.equal(await browser.accessibleName(popover), "Lean declarations for Problem 1");
-  assert.deepEqual(await browser.evaluate(`[...${dialog}.children].map(row => {
-    const link = row.querySelector("a");
-    return [row.textContent, link.href, link.target, link.rel];
-  })`), [
-    [exact.text, exact.href, "_blank", "noopener"],
-    [`≈ ${close.text} ${close.note}`, close.href, "_blank", "noopener"],
+  assert.deepEqual(await browser.evaluate(`[...${dialog}.children].map(row => [row.textContent, row.firstChild.href])`), [
+    [exactLink.text, exactLink.href],
+    [closeLink.text + " ≈", closeLink.href],
   ]);
-  assert.equal(await browser.text(popover + " .item-link-note"), close.note);
+  assert.equal(await browser.accessibleName(popover + " .item-link-mark"), closeLink.markLabel);
   assert.equal(await browser.evaluate(`document.activeElement === ${dialog}.querySelector("a")`), true);
 
   await browser.press("Escape");
@@ -167,10 +194,46 @@ test("numbered items can show links and close matches in a popover", {timeout: 3
   await browser.clickTrusted(control);
   await browser.clickTrusted("h1.title");
   assert.deepEqual(await state(), [true, "false"]);
-  assert.equal(await browser.evaluate(`document.activeElement === ${button}`), true);
 
-  await browser.clickTrusted("#lemma .item-links-button");
-  assert.equal(await browser.text("#lemma .item-links-popover:not([hidden])"), exact.text);
+  await browser.clickTrusted(control);
+  await browser.clickTrusted(popover + " .item-link-mark");
+  await until(() => browser.evaluate('location.hash === "#source-remark"'), "Popover mark did not navigate");
+  assert.deepEqual(await state(), [true, "false"]);
+  assert.deepEqual(browser.errors, []);
+});
+
+test("afterDone follows progress in the sheet and in reading cards", {timeout: 30000}, async t => {
+  const data = {label: "Lean", links: [closeLink], afterDone: true};
+  const web = site({sync: false, feedback: false, itemLinks: {"pr:one": data, "pr:two": data, lemma: data}});
+  const browser = await openBrowser(t, web);
+  const linkVisible = i => {
+    const selector = `${problem(i)} .item-link-control:not([hidden]) a.item-links-label`;
+    return browser.evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`);
+  };
+  await browser.go(root + "sheet.html", mark(0));
+  assert.equal(await linkVisible(0), false);
+  assert.equal(await browser.evaluate('document.querySelector("#lemma .item-link-control")'), null);
+  await browser.clickTrusted(problem(0) + " .item-focus");
+  assert.equal(await browser.evaluate("document.body.hasAttribute('data-reading-cards')"), true);
+  assert.equal(await linkVisible(0), false);
+
+  await browser.clickTrusted(mark(0));
+  assert.equal(await linkVisible(0), true);
+  await browser.button("Write solution");
+  await browser.fill(textarea(0), "A solution.");
+  const saved = JSON.parse(await browser.stored(statement(0)));
+  assert.match(saved.statement, /^The statement of problem 1\./);
+  assert.doesNotMatch(saved.statement, /Lean|≈|close_lemma/);
+  await browser.clickTrusted(mark(0));
+  assert.equal(await linkVisible(0), false);
+
+  const other = await browser.newTab();
+  await other.go(root + "blank.html", "body");
+  await other.evaluate(`localStorage.setItem(${JSON.stringify(done(1, 1))}, "1")`);
+  await until(() => linkVisible(1), "Completion on the old ID did not reveal the link");
+  await other.evaluate(`localStorage.removeItem(${JSON.stringify(done(1, 1))})`);
+  await until(async () => !(await linkVisible(1)), "Removing completion did not hide the link");
+  assert.deepEqual(browser.errors, []);
 });
 
 test("passive sheet and index visits preserve workbook storage and visible progress", {timeout: 30000}, async t => {

@@ -812,7 +812,11 @@ details.leanremark > summary {
     position: relative;
 }
 
-.item-links-button {
+.item-link-control:not([hidden]) {
+    display: inline-flex;
+}
+
+.item-links-label {
     inline-size: auto;
     min-inline-size: 22px;
     padding-inline: 4px;
@@ -853,9 +857,14 @@ details.leanremark > summary {
     word-break: break-all;
 }
 
-.item-link-note {
-    color: #666;
-    color: light-dark(#666, #bbb);
+a.item-links-label,
+a.item-link-mark.item-tool {
+    color: inherit;
+    text-decoration: none;
+}
+
+.item-link-mark {
+    font-size: 0.85em;
 }
 
 .item-focus-out,
@@ -912,7 +921,7 @@ details.leanremark > summary {
         inline-size: 32px;
         block-size: 28px;
     }
-    .item-links-button {
+    .item-links-label {
         inline-size: auto;
         min-inline-size: 32px;
     }

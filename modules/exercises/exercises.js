@@ -432,36 +432,73 @@
     }
   }
 
+  function itemAnchor(className, text, href) {
+    if (typeof text !== "string" || !text.trim() ||
+        typeof href !== "string" || !href.trim()) return;
+    const link = make("a", className, text);
+    link.href = href;
+    if (link.protocol !== "javascript:") return link;
+  }
+
+  const renderers = [];
   function addItemLinks(tools, item, heading) {
     // The converter puts additional labels for this heading on inline anchors.
     const anchors = heading.parentElement.querySelectorAll(":scope > span[id][data-label][data-item-links]");
-    const [data, ...aliases] = [item, ...anchors].filter(node => node.hasAttribute("data-item-links"))
+    const data = [item, ...anchors].filter(node => node.hasAttribute("data-item-links"))
       .map(itemLinkData).filter(Boolean);
-    if (!data) return;
+    if (!data.length) return;
+
+    const label = data[0].label;
+    const afterDone = data.some(entry => entry.afterDone === true);
+    if (afterDone && !item.matches(`${problemSelector}[data-progress-ids]`)) return;
+
+    const rows = [];
+    for (const entry of data.flatMap(entry => entry.links)) {
+      const link = itemAnchor("item-link", entry?.text, entry?.href);
+      if (!link) continue;
+      link.target = "_blank";
+      link.rel = "noopener";
+      const mark = typeof entry.markLabel === "string" && entry.markLabel.trim()
+        ? itemAnchor("item-link-mark", entry.mark, entry.markHref) : undefined;
+      if (mark) mark.setAttribute("aria-label", entry.markLabel);
+      rows.push({link, mark});
+    }
+    if (!rows.length) return;
+
+    const control = make("span", "item-link-control");
+    tools.append(control);
+    if (afterDone) {
+      const ids = JSON.parse(item.dataset.progressIds);
+      control.hidden = true;
+      renderers.push(isDone => { control.hidden = !isDone(ids); });
+    }
+
+    if (rows.length === 1) {
+      const [{link, mark}] = rows;
+      link.title = `${label}: ${link.textContent}`;
+      link.setAttribute("aria-label", link.title);
+      link.textContent = label;
+      link.className = "item-tool item-links-label";
+      control.append(link);
+      if (mark) {
+        mark.classList.add("item-tool");
+        control.append(mark);
+      }
+      return;
+    }
 
     const popover = make("span", "item-links-popover");
     popover.id = `item-links-${item.id}`;
     popover.hidden = true;
     popover.setAttribute("role", "dialog");
-    popover.setAttribute("aria-label", `${data.label} declarations for ${heading.textContent.trim()}`);
-    for (const entry of [...data.links, ...aliases.flatMap(alias => alias.links)]) {
-      if (typeof entry?.text !== "string" || typeof entry.href !== "string") continue;
-      const link = make("a", "item-link", entry.text);
-      link.href = entry.href;
-      if (!entry.href.trim() || link.protocol === "javascript:") continue;
-      link.target = "_blank";
-      link.rel = "noopener";
-      const note = typeof entry.note === "string" && entry.note;
-      const row = make("span", "item-link-row", note ? "≈ " : "");
+    popover.setAttribute("aria-label", `${label} declarations for ${heading.textContent.trim()}`);
+    for (const {link, mark} of rows) {
+      const row = make("span", "item-link-row");
       row.append(link);
-      if (note) row.append(" ", make("span", "item-link-note", note));
+      if (mark) row.append(" ", mark);
       popover.append(row);
     }
-    const firstLink = popover.querySelector("a");
-    if (!firstLink) return;
-
-    const control = make("span", "item-link-control");
-    const button = make("button", "item-tool item-links-button", data.label);
+    const button = make("button", "item-tool item-links-label item-links-button", label);
     button.type = "button";
     button.setAttribute("aria-haspopup", "dialog");
     button.setAttribute("aria-expanded", "false");
@@ -475,13 +512,13 @@
       const shift = Math.max(0, inset - left) - Math.max(0, right + inset - width);
       if (shift) popover.style.translate = `${shift}px`;
     }
-    function close() {
+    function close(restoreFocus = true) {
       popover.hidden = true;
       button.setAttribute("aria-expanded", "false");
       document.removeEventListener("click", closeOutside, true);
       document.removeEventListener("keydown", closeOnEscape);
       window.removeEventListener("resize", fitPopover);
-      button.focus({preventScroll: true});
+      if (restoreFocus) button.focus({preventScroll: true});
     }
     function closeOutside(event) {
       if (!control.contains(event.target)) close();
@@ -499,10 +536,17 @@
       document.addEventListener("keydown", closeOnEscape);
       window.addEventListener("resize", fitPopover);
       fitPopover();
-      firstLink.focus({preventScroll: true});
+      rows[0].link.focus({preventScroll: true});
     });
+    popover.addEventListener("click", event => {
+      if (event.target.closest(".item-link-mark")) close();
+    });
+    if (afterDone) {
+      renderers.push(() => {
+        if (control.hidden && !popover.hidden) close(false);
+      });
+    }
     control.append(button, popover);
-    tools.append(control);
   }
 
   for (const item of document.querySelectorAll(
@@ -764,7 +808,6 @@
     return open;
   }
 
-  const renderers = [];
   function render() {
     const done = readDone();
     const isDone = ids => ids.some(id => done.has(id));

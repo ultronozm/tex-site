@@ -38,6 +38,7 @@ ${names.map((name, i) => `<div id="pr:${name}" class="problem" data-progress-ids
 <a class="stable-tag">${ids[i][0]}</a><p><strong>Problem ${i + 1}</strong>${labelAnchor(`pr:${name}-alias`, itemLinks[`pr:${name}-alias`])}</p>
 <p>The statement of problem ${i + 1}.${i === 0 ? ' See <a href="#lemma">Lemma 5</a>, <a href="#chap">Chapter 1</a>, and <a href="unmarked.html">this page</a>.' : ""}</p></div>`).join("\n")}
 <div class="lemma" id="lemma"${linksAttribute(itemLinks.lemma)}><p><strong>Lemma 5</strong></p><p>A linked statement.</p></div>
+${Object.keys(itemLinks).length ? '<details id="source-remark"><summary>About the source</summary><p>A source remark.</p></details>' : ""}
 <h1 id="hints">Hints</h1><dl><dt><a href="#pr:one">Problem 1</a></dt><dd>A first hint.</dd></dl>`;
 const sheetSource = `${names.map((name, i) => `\\begin{problem}\\label{pr:${name}}
 The statement of problem ${i + 1}.
