@@ -41,6 +41,7 @@ class ExercisePage(HTMLParser):
     def __init__(self, path):
         super().__init__()
         self.progress = {}
+        self.item_links = {}
         self.review_labels = []
         self.index_reviews = []
         self.assets = set()
@@ -51,6 +52,8 @@ class ExercisePage(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
+        if "data-item-links" in attributes:
+            self.item_links[attributes["id"]] = json.loads(attributes["data-item-links"])
         if "data-progress-ids" in attributes:
             label = attributes.get("id")
             assert label and label not in self.progress, "expected one progress attribute per label"
@@ -82,6 +85,9 @@ def check_exercises(root):
         page = ExercisePage(path)
         if path.name == "exercises.html":
             assert page.progress == expected, f"{path.name}: unexpected progress IDs {page.progress}"
+            assert page.item_links == {"prob:squares": {
+                "label": "Source", "links": [{"text": "square_odd", "href": "a.html#thm:successors"}],
+            }}
             assert page.review_labels == [review]
             assert page.assets == assets, f"{path.name}: wrong exercise assets"
             assert page.alternates == ["exercises.txt"], f"{path.name}: missing feedback context"
@@ -93,6 +99,8 @@ def check_exercises(root):
         else:
             assert not page.progress and not page.assets, f"{path.name}: unexpected exercise controls"
             assert not page.sheet_links and not page.alternates
+        if path.name != "exercises.html":
+            assert not page.item_links
     module = root / "tex-site/exercises"
     assert {path.relative_to(module).as_posix() for path in module.rglob("*") if path.is_file()} == {
         "exercises.js", "exercises.css", "sync.js", "feedback.js", "worker/wordlist.txt", "worker/wordlist.LICENSE",

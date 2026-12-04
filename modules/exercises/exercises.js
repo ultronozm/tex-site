@@ -179,7 +179,7 @@
   function sourceText(node, heading) {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent.replace(/\s+/g, " ");
     if (node.nodeType !== Node.ELEMENT_NODE || node === heading ||
-        node.matches(".stable-tag, .item-tools, .problem-hint, .used-in, .leanremark, .problem-solution, .reading-toggle, .reading-position, .progress-count")) return "";
+        node.matches(".stable-tag, .item-tools, .item-links-popover, .problem-hint, .used-in, .leanremark, .problem-solution, .reading-toggle, .reading-position, .progress-count")) return "";
     if (node.matches("mjx-container")) {
       if (!mathSources) {
         mathSources = new WeakMap();
@@ -422,6 +422,89 @@
       area.remove();
     }
   }
+
+  function itemLinkData(node) {
+    try {
+      const data = JSON.parse(node.dataset.itemLinks);
+      if (typeof data?.label === "string" && data.label.trim() && Array.isArray(data.links)) return data;
+    } catch {
+      // Malformed link data should leave the other item tools available.
+    }
+  }
+
+  function addItemLinks(tools, item, heading) {
+    // The converter puts additional labels for this heading on inline anchors.
+    const anchors = heading.parentElement.querySelectorAll(":scope > span[id][data-label][data-item-links]");
+    const [data, ...aliases] = [item, ...anchors].filter(node => node.hasAttribute("data-item-links"))
+      .map(itemLinkData).filter(Boolean);
+    if (!data) return;
+
+    const popover = make("span", "item-links-popover");
+    popover.id = `item-links-${item.id}`;
+    popover.hidden = true;
+    popover.setAttribute("role", "dialog");
+    popover.setAttribute("aria-label", `${data.label} declarations for ${heading.textContent.trim()}`);
+    for (const entry of [...data.links, ...aliases.flatMap(alias => alias.links)]) {
+      if (typeof entry?.text !== "string" || typeof entry.href !== "string") continue;
+      const link = make("a", "item-link", entry.text);
+      link.href = entry.href;
+      if (!entry.href.trim() || link.protocol === "javascript:") continue;
+      link.target = "_blank";
+      link.rel = "noopener";
+      const note = typeof entry.note === "string" && entry.note;
+      const row = make("span", "item-link-row", note ? "≈ " : "");
+      row.append(link);
+      if (note) row.append(" ", make("span", "item-link-note", note));
+      popover.append(row);
+    }
+    const firstLink = popover.querySelector("a");
+    if (!firstLink) return;
+
+    const control = make("span", "item-link-control");
+    const button = make("button", "item-tool item-links-button", data.label);
+    button.type = "button";
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-controls", popover.id);
+
+    function fitPopover() {
+      popover.style.translate = "";
+      const {left, right} = popover.getBoundingClientRect();
+      const inset = 12;
+      const width = document.documentElement.clientWidth;
+      const shift = Math.max(0, inset - left) - Math.max(0, right + inset - width);
+      if (shift) popover.style.translate = `${shift}px`;
+    }
+    function close() {
+      popover.hidden = true;
+      button.setAttribute("aria-expanded", "false");
+      document.removeEventListener("click", closeOutside, true);
+      document.removeEventListener("keydown", closeOnEscape);
+      window.removeEventListener("resize", fitPopover);
+      button.focus({preventScroll: true});
+    }
+    function closeOutside(event) {
+      if (!control.contains(event.target)) close();
+    }
+    function closeOnEscape(event) {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
+        event.preventDefault();
+        close();
+      }
+    }
+    button.addEventListener("click", () => {
+      popover.hidden = false;
+      button.setAttribute("aria-expanded", "true");
+      document.addEventListener("click", closeOutside, true);
+      document.addEventListener("keydown", closeOnEscape);
+      window.addEventListener("resize", fitPopover);
+      fitPopover();
+      firstLink.focus({preventScroll: true});
+    });
+    control.append(button, popover);
+    tools.append(control);
+  }
+
   for (const item of document.querySelectorAll(
     `${problemSelector}[id], div:is(.theorem, .lemma, .proposition, .corollary, .definition, .remark)[id]`)) {
     const heading = item.querySelector(":scope > p:first-of-type > strong:first-child");
@@ -447,7 +530,9 @@
         tools.classList.remove("item-tools-active");
       }, 1600);
     });
-    tools.append(note, copy);
+    tools.append(note);
+    addItemLinks(tools, item, heading);
+    tools.append(copy);
     item.classList.add("has-item-tools");
     item.append(tools);
   }

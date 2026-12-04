@@ -29,13 +29,15 @@ const indexLinks = old => `<p>See <a href="sheet.html#lemma" ${old ? "" : sheetD
   and <a href="sheet.html" ${old ? "" : sheetData}>its sheet</a>.</p>
   <ul><li><a href="sheet.html" ${sheetData}>1. Test sheet</a></li></ul>`;
 const flowchart = `<svg><g data-flowchart-progress="${encode(ids)}"><title>Chapter progress</title></g></svg>`;
-const sheetMarkup = review => `<header id="title-block-header"><h1 class="title">Test sheet</h1><span id="chap" data-tex-number="99"></span></header>
+const linksAttribute = links => links ? ` data-item-links="${encode(links)}"` : "";
+const labelAnchor = (id, links) => links ? ` <span id="${id}" data-label="${id}"${linksAttribute(links)}></span>` : "";
+const sheetMarkup = (review, itemLinks) => `<header id="title-block-header"><h1 class="title">Test sheet</h1><span id="chap" data-tex-number="99"></span></header>
 ${review ? flowchart : ""}
 <p>Before the first problem.</p>
-${names.map((name, i) => `<div id="pr:${name}" class="problem" data-progress-ids="${encode(ids[i])}"${review && i === 3 ? ' data-progress-review=""' : ""}>
-<a class="stable-tag">${ids[i][0]}</a><p><strong>Problem ${i + 1}</strong></p>
+${names.map((name, i) => `<div id="pr:${name}" class="problem" data-progress-ids="${encode(ids[i])}"${review && i === 3 ? ' data-progress-review=""' : ""}${linksAttribute(itemLinks[`pr:${name}`])}>
+<a class="stable-tag">${ids[i][0]}</a><p><strong>Problem ${i + 1}</strong>${labelAnchor(`pr:${name}-alias`, itemLinks[`pr:${name}-alias`])}</p>
 <p>The statement of problem ${i + 1}.${i === 0 ? ' See <a href="#lemma">Lemma 5</a>, <a href="#chap">Chapter 1</a>, and <a href="unmarked.html">this page</a>.' : ""}</p></div>`).join("\n")}
-<div class="lemma" id="lemma"><p><strong>Lemma 5</strong></p><p>A linked statement.</p></div>
+<div class="lemma" id="lemma"${linksAttribute(itemLinks.lemma)}><p><strong>Lemma 5</strong></p><p>A linked statement.</p></div>
 <h1 id="hints">Hints</h1><dl><dt><a href="#pr:one">Problem 1</a></dt><dd>A first hint.</dd></dl>`;
 const sheetSource = `${names.map((name, i) => `\\begin{problem}\\label{pr:${name}}
 The statement of problem ${i + 1}.
@@ -44,7 +46,7 @@ The statement of problem ${i + 1}.
 `).join("\n")}`;
 
 export function site({version = "new", sync = true, feedback = true, id = "grh-workbook", table = false,
-  overview = false, review = false, options = {}} = {}) {
+  overview = false, review = false, options = {}, itemLinks = {}} = {}) {
   const records = new Map();
   const writes = [];
   const requests = [];
@@ -91,7 +93,7 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
           <link rel="stylesheet" href="${css}">
           ${old && sheet && feedback ? '<script src="reference-preview.js" defer></script>' : ""}
           <script src="${script}" defer></script>`}</head>
-          <body>${sheet ? sheetMarkup(review) : file === "index.html"
+          <body>${sheet ? sheetMarkup(review, itemLinks) : file === "index.html"
             ? `<div id="content"><h1 class="title">Test index</h1>${table ? '<table id="myTable"><tbody></tbody></table>' : indexLinks(old)}${review ? flowchart : ""}</div>${old ? oldPanel : ""}` : ""}</body></html>`;
       } else if (file === "unmarked.html") {
         body = '<!DOCTYPE html><title>Other page</title><header id="title-block-header"></header><p>Unrelated prose.</p>';

@@ -86,6 +86,23 @@ custom chart that supplies problems from other pages can also set
 `data-flowchart-review` to a JSON array of zero-based review positions in its
 progress array.
 
+### Links on numbered statements
+
+Set `data-item-links` on a numbered theorem, definition, or exercise that
+has a copy-reference tool.  The attribute contains a JSON object with a
+button `label` and an ordered array of `links`.  A site can add the attribute
+from a [`build.final` hook](config.md#shell-hooks).  HTML-escape the JSON when
+writing it into the attribute.
+
+```html
+data-item-links='{"label":"Source","links":[{"text":"sum_even","href":"source.html#sum_even"},{"text":"sum_even_general","href":"source.html#sum_even_general","note":"Uses a more general hypothesis."}]}'
+```
+
+The button opens a popover even for a single link.  Each link opens in a new
+tab.  An optional plain-text `note` follows its link and marks the row with “≈”.
+If a statement has additional LaTeX labels, the toolbar includes links
+attached to their anchors in the statement heading.
+
 ### Reader storage and backups
 
 **Never change `site.id` once readers have saved progress.**  Keep the origin,

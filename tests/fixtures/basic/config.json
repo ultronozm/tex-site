@@ -8,6 +8,9 @@
       "packages": ["scheme-basic", "latexmk", "hyperref", "tools", "pdfpages", "cm-super"]
     }
   },
+  "build": {
+    "final": ["python3 -I add-item-links.py"]
+  },
   "modules": {
     "exercises": {
       "documents": ["exercises.tex"],

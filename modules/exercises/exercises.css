@@ -746,9 +746,7 @@ details.leanremark > summary {
 
 .solution-display { display: block; margin: 0.6em 0; text-align: center; overflow-x: auto; overflow-y: hidden; }
 
-/* Corner controls of a numbered box: copy its \ref{label}; for a problem,
-   open it alone.  They sit on the top border, like a stable tag, and
-   stay out of sight until the pointer is over the box. */
+/* Corner controls of a numbered box sit on the top border, like a stable tag. */
 .has-item-tools {
     position: relative;
 }
@@ -810,6 +808,56 @@ details.leanremark > summary {
     outline: 1px solid currentColor;
 }
 
+.item-link-control {
+    position: relative;
+}
+
+.item-links-button {
+    inline-size: auto;
+    min-inline-size: 22px;
+    padding-inline: 4px;
+    font: 600 0.65rem/1 system-ui, sans-serif;
+}
+
+.item-links-popover {
+    position: absolute;
+    z-index: 2;
+    inset-block-start: 100%;
+    inset-inline-end: 0;
+    box-sizing: border-box;
+    inline-size: max-content;
+    max-inline-size: min(28rem, calc(100vw - 24px));
+    padding: 0.45rem 0.55rem;
+    border: 1px solid #ccc;
+    border-color: light-dark(#ccc, #555);
+    border-radius: 4px;
+    background: #fff;
+    background: light-dark(#fff, #252525);
+    color: #333;
+    color: light-dark(#333, #eee);
+    box-shadow: 0 2px 6px #0002;
+    font: 0.72rem/1.45 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+}
+
+.item-link-row {
+    display: block;
+}
+
+.item-link-row + .item-link-row {
+    margin-block-start: 0.25em;
+}
+
+.item-link {
+    font-family: Menlo, Consolas, monospace;
+    word-break: break-all;
+}
+
+.item-link-note {
+    color: #666;
+    color: light-dark(#666, #bbb);
+}
+
 .item-focus-out,
 [data-reading-cards] .item-focus-in {
     display: none;
@@ -843,14 +891,14 @@ details.leanremark > summary {
     margin-block-start: 0.5em;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
     .item-tool {
         opacity: 0;
         transition: opacity 120ms;
     }
-    .has-item-tools:hover > .item-tools > .item-tool,
-    .item-tools-active > .item-tool,
-    .item-tool:focus-visible {
+    .has-item-tools:is(:hover, :focus-within) > .item-tools .item-tool,
+    .item-tools-active .item-tool,
+    .item-tool[aria-expanded="true"] {
         opacity: 1;
     }
     .item-tool:hover {
@@ -863,5 +911,9 @@ details.leanremark > summary {
     .item-tool {
         inline-size: 32px;
         block-size: 28px;
+    }
+    .item-links-button {
+        inline-size: auto;
+        min-inline-size: 32px;
     }
 }

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Let sites attach per-statement links to the exercises toolbar with
+  `data-item-links`.
+
 ## 1.6.0 (2026-12-03)
 
 - Mark complete index counts with a gold star: outlined when ordinary
