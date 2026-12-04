@@ -830,7 +830,7 @@ details.leanremark > summary {
     inset-inline-end: 0;
     box-sizing: border-box;
     inline-size: max-content;
-    max-inline-size: min(28rem, calc(100vw - 24px));
+    max-inline-size: min(40rem, calc(100vw - 24px));
     padding: 0.45rem 0.55rem;
     border: 1px solid #ccc;
     border-color: light-dark(#ccc, #555);
@@ -854,7 +854,6 @@ details.leanremark > summary {
 
 .item-link {
     font-family: Menlo, Consolas, monospace;
-    word-break: break-all;
 }
 
 a.item-links-label,

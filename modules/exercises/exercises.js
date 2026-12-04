@@ -456,6 +456,9 @@
     for (const entry of data.flatMap(entry => entry.links)) {
       const link = itemAnchor("item-link", entry?.text, entry?.href);
       if (!link) continue;
+      // Let long qualified names wrap after a dot or an underscore.
+      link.replaceChildren(...entry.text.split(/(?<=[._])/).flatMap(
+        (part, i) => i ? [document.createElement("wbr"), part] : [part]));
       link.target = "_blank";
       link.rel = "noopener";
       const mark = typeof entry.markLabel === "string" && entry.markLabel.trim()
