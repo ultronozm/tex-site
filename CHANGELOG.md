@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Keep the labels of `\item[...]` in enumerate and itemize lists (Pandoc
+  drops them); they hang in the marker area as in the PDF.
+
 ## 1.7.0 (2026-12-04)
 
 - Let sites attach per-statement links to the exercises toolbar with

@@ -752,3 +752,13 @@
                               (xml-substitute-special
                                (tex2html-html-attribute "content" (match-string 0 index))))
                              [["pr:back-a1&" ["TAG" "old"]]])))))))))
+
+(ert-deftest tex2html-fix-item-labels ()
+  "Marked item labels become hanging labels; other items are unchanged."
+  (with-temp-buffer
+    (insert "<ol>\n<li><p>(i) a</p></li>\n<li><p>plain</p></li>\n</ol>")
+    (tex2html--fix-item-labels)
+    (should (equal (buffer-string)
+                   (concat "<ol>\n<li class=\"tex-labeled-item\"><p>"
+                           "<span class=\"tex-item-label\">(i)</span> a</p></li>\n"
+                           "<li><p>plain</p></li>\n</ol>")))))

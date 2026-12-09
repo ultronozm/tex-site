@@ -783,6 +783,21 @@ alone or in fragments converted without the preamble."
   "Functions run in the HTML buffer after core postprocessing.
 Each function receives the note's aux file as its sole argument.")
 
+(defun tex2html--fix-item-labels ()
+  "Turn item labels marked by U+E000 and U+E001 into hanging labels.
+The converter marks the labels of \\item[...] in enumerate and itemize,
+which Pandoc would otherwise drop."
+  (goto-char (point-min))
+  (while (re-search-forward "<li>\\(\\(?:<p>\\)?\\)\uE000\\(\\(?:.\\|\n\\)*?\\)\uE001 ?" nil t)
+    (let ((para (match-string 1))
+          (label (match-string 2)))
+      (replace-match (concat "<li class=\"tex-labeled-item\">" para
+                             "<span class=\"tex-item-label\">" label "</span> ")
+                     t t)))
+  (goto-char (point-min))
+  (while (re-search-forward "[\uE000\uE001]" nil t)
+    (replace-match "" t t)))
+
 (defun tex2html-postprocess-html-buffer (&optional auxfile external-auxfiles tex-file)
   "Update Pandoc HTML for TEX-FILE using AUXFILE, then run the postprocess hook.
 TEX-FILE defaults to the sibling of AUXFILE.  EXTERNAL-AUXFILES can
@@ -802,6 +817,7 @@ override the source's external documents for callers without xr prefixes."
     (tex2html--label-displays labels)
     (tex2html--fix-references labels documents)
     (tex2html--fix-math)
+    (tex2html--fix-item-labels)
     (tex2html--number-sections labels)
     (tex2html-postprocess-make-proof-links-toggleable)
     (tex2html--number-statements labels tex-file)
