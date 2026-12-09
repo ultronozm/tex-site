@@ -36,6 +36,21 @@ async function derive(code) {
   }
 }
 
+// Gzip a large snapshot before encryption when the browser can.  JSON never
+// starts with the gzip magic bytes, so readers tell the two forms apart.
+async function pipeBytes(bytes, stream) {
+  const piped = new Blob([bytes]).stream().pipeThrough(stream);
+  return new Uint8Array(await new Response(piped).arrayBuffer());
+}
+
+function compress(bytes) {
+  return typeof CompressionStream === "function" ? pipeBytes(bytes, new CompressionStream("gzip")) : bytes;
+}
+
+function decompress(bytes) {
+  return bytes[0] === 0x1f && bytes[1] === 0x8b ? pipeBytes(bytes, new DecompressionStream("gzip")) : bytes;
+}
+
 async function seal(key, records, optionalPrefixes) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const entries = Object.create(null);
@@ -50,19 +65,25 @@ async function seal(key, records, optionalPrefixes) {
   for (const group of optional) {
     if (Object.keys(group.entries).length) backup[group.field] = group.entries;
   }
-  const plaintext = encoder.encode(JSON.stringify(backup));
-  const data = new Uint8Array(await crypto.subtle.encrypt({name: "AES-GCM", iv}, key, plaintext));
-  let binary = String.fromCharCode(...iv);
-  for (let i = 0; i < data.length; i += 8192) {
-    binary += String.fromCharCode(...data.subarray(i, i + 8192));
+  const json = encoder.encode(JSON.stringify(backup));
+  async function encrypt(plaintext) {
+    const data = new Uint8Array(await crypto.subtle.encrypt({name: "AES-GCM", iv}, key, plaintext));
+    let binary = String.fromCharCode(...iv);
+    for (let i = 0; i < data.length; i += 8192) {
+      binary += String.fromCharCode(...data.subarray(i, i + 8192));
+    }
+    return btoa(binary);
   }
-  return btoa(binary);
+  // Older clients read only uncompressed snapshots, so compress only a
+  // snapshot that would otherwise exceed the upload limit.
+  const plain = await encrypt(json);
+  return plain.length <= maxBytes ? plain : encrypt(await compress(json));
 }
 
 async function unseal(key, ciphertext, isProgressKey, optionalPrefixes) {
   const data = Uint8Array.from(atob(ciphertext), character => character.charCodeAt(0));
   const plaintext = await crypto.subtle.decrypt({name: "AES-GCM", iv: data.subarray(0, 12)}, key, data.subarray(12));
-  const backup = JSON.parse(new TextDecoder().decode(plaintext));
+  const backup = JSON.parse(new TextDecoder().decode(await decompress(new Uint8Array(plaintext))));
   const {version, entries} = backup;
   const isRecord = value => value && typeof value === "object" && !Array.isArray(value);
   if (version !== 1 || !isRecord(entries)) throw new Error();

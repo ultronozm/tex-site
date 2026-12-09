@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {gunzipSync} from "node:zlib";
 import {startSync} from "../../sync.js";
 import worker from "../progress-sync.js";
 
@@ -219,7 +220,9 @@ async function cloud() {
       const plaintext = await crypto.subtle.decrypt({
         name: "AES-GCM", iv: data.subarray(0, 12),
       }, key, data.subarray(12));
-      return JSON.parse(Buffer.from(plaintext)).entries;
+      let bytes = Buffer.from(plaintext);
+      if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = gunzipSync(bytes);
+      return JSON.parse(bytes).entries;
     },
     fetch(address, {method = "GET", body, headers}) {
       assert.equal(address, endpoint + url);
@@ -313,10 +316,21 @@ test("a missing remote record leaves local values and does not recreate the remo
   assert.deepEqual(remote.writes, []);
 });
 
-test("an oversized snapshot remains local", {timeout: 5000}, async t => {
+test("a large compressible snapshot is gzipped and syncs", {timeout: 5000}, async t => {
   const remote = await cloud();
   await remote.store({});
   const value = "x".repeat(maxBytes);
+  const {advance, status} = client(t, remote.fetch, [[solution, value]]);
+  await advance(0);
+  assert.match(status.textContent, /Synced/);
+  assert.equal((await remote.entries())[solution][1], value);
+});
+
+test("an oversized snapshot remains local", {timeout: 5000}, async t => {
+  const remote = await cloud();
+  await remote.store({});
+  const value = Buffer.concat(Array.from({length: maxBytes / 4096}, () =>
+    crypto.getRandomValues(new Uint8Array(4096)))).toString("base64");
   const {advance, fetch, status, storage} = client(t, remote.fetch, [[solution, value]]);
   await advance(0);
   assert.match(status.textContent, /exceeds 256 KB/);
