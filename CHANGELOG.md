@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.1 (2026-12-09)
+
+- Sync: gzip a progress snapshot that would exceed the 256 KB upload limit,
+  so long solutions keep syncing.  Smaller snapshots stay uncompressed, which
+  older clients can still read.
+
 ## 1.7.0 (2026-12-04)
 
 - Let sites attach per-statement links to the exercises toolbar with
