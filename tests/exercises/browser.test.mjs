@@ -932,3 +932,23 @@ test("reading cards remain available when storage access is denied", {timeout: 3
   assert.equal(await browser.evaluate("document.body.hasAttribute('data-reading-cards')"), true);
   assert.deepEqual(browser.errors, []);
 });
+
+test("Dismiss records the current statement and hides the change notice", {timeout: 30000}, async t => {
+  const web = site({sync: false, feedback: false});
+  const browser = await openBrowser(t, web);
+  await seed(browser, {[solution(0)]: "A solution.", [statement(0)]: JSON.stringify(snapshot)});
+  await browser.go(root + "sheet.html", mark(0));
+  const notice = problem(0) + " .solution-statement-change";
+  await browser.button("View solution");
+  await until(() => browser.evaluate(`document.querySelector(${JSON.stringify(notice)})?.hidden === false`),
+    "Change notice did not appear");
+  await browser.button("Dismiss");
+  await until(() => browser.evaluate(`document.querySelector(${JSON.stringify(notice)}).hidden`),
+    "Change notice did not hide");
+  const stored = JSON.parse(await browser.stored(statement(0)));
+  assert.notEqual(stored.statement, snapshot.statement);
+  await browser.go(root + "sheet.html", mark(0));
+  await browser.button("View solution");
+  assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(notice)})?.hidden ?? true`), true);
+  assert.deepEqual(browser.errors, []);
+});

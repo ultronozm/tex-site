@@ -631,8 +631,10 @@
     change.hidden = true;
     const earlier = make("details", "");
     const earlierText = make("div", "solution-statement mathjax_ignore");
+    // Dismiss records the current statement as the one the solution answers.
+    const dismiss = solutionLink("Dismiss");
     earlier.append(make("summary", "", "Show earlier statement"), earlierText);
-    change.append(make("span", "", "The problem has changed since you wrote this."), earlier);
+    change.append(make("span", "", "The problem has changed since you wrote this."), " ", dismiss, earlier);
     let shownSnapshot;
 
     function updateStatementNotice(container) {
@@ -656,6 +658,19 @@
     }
     earlier.addEventListener("toggle", () => {
       if (earlier.open && !earlierText.hasChildNodes()) showStatement(earlierText, shownSnapshot);
+    });
+    dismiss.addEventListener("click", () => {
+      const id = solutionId(ids);
+      const editing = editor && !editor.hidden;
+      try {
+        if (id !== undefined) writeProgress(snapshotPrefix + id, JSON.stringify(captureStatement()));
+      } catch {
+        dismiss.textContent = "Could not dismiss. Try again.";
+        return;
+      }
+      dismiss.textContent = "Dismiss";
+      updateStatementNotice(editing ? preview : viewer);
+      (editing ? input : view).focus();
     });
 
     function refreshLink() {
