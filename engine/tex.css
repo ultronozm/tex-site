@@ -76,3 +76,15 @@ html {
 
 
     /* margin: 5px 5px 5px 5px; */
+
+/* Labels of \item[...] in enumerate and itemize hang in the marker area. */
+li.tex-labeled-item {
+    list-style: none;
+    position: relative;
+}
+li.tex-labeled-item .tex-item-label:first-child {
+    position: absolute;
+    right: 100%;
+    padding-right: 0.4em;
+    white-space: nowrap;
+}

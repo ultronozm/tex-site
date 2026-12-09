@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0 (2026-12-09)
+
+- Keep the labels of `\item[...]` in enumerate and itemize lists (Pandoc
+  drops them); they hang in the marker area as in the PDF.
+- Exercises: a Dismiss link on the "problem has changed" notice records the
+  current statement as the one the solution answers.
+
 ## 1.7.1 (2026-12-09)
 
 - Sync: gzip a progress snapshot that would exceed the 256 KB upload limit,

@@ -14,7 +14,19 @@ pandoc=(env -u TEXINPUTS pandoc)
 
 preprocess() {
     # Pandoc drops \path; \texttt also needs TeX specials escaped.
-    perl -pe 's/\\path\{([^{}]*)\}/"\\texttt{".($1 =~ s{([_#%&\$])}{\\$1}gr)."}"/ge'
+    # Pandoc also drops the labels of \item[...] in enumerate and itemize;
+    # keep them as text between U+E000 and U+E001, which postprocessing
+    # turns into hanging labels.
+    perl -CSD -pe '
+        s/\\path\{([^{}]*)\}/"\\texttt{".($1 =~ s{([_#%&\$])}{\\$1}gr)."}"/ge;
+        my ($code, $comment) = /^((?:[^%\\]|\\.)*)(.*)$/s;
+        $code =~ s{\\(begin|end)\{([A-Za-z*]+)\}|\\item\[((?:[^][]|\[[^]]*\])*)\]}{
+            my ($kind, $name, $label, $all) = ($1, $2, $3, $&);
+            if (defined $kind) { $kind eq "begin" ? push(@env, $name) : pop(@env); $all }
+            elsif (@env && $env[-1] =~ /^(?:enumerate|itemize)$/) { "\\item \x{E000}$label\x{E001} " }
+            else { $all }
+        }ge;
+        $_ = $code . $comment;'
 }
 
 flags=(--wrap=none --from=latex "--mathjax=$mathjax_url")
