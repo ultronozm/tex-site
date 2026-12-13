@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1 (2026-12-14)
+
+- Keep `\cite[...]` pinpoints in the HTML.  Citeproc read suffixes such as
+  "(4.1)", "p. 5" or "Section 4.2" as locators and dropped them for
+  `thebibliography` entries; a Lua filter now keeps the text verbatim.
+  Documents with a real bibliography are left to citeproc.
+
 ## 1.8.0 (2026-12-09)
 
 - Keep the labels of `\item[...]` in enumerate and itemize lists (Pandoc

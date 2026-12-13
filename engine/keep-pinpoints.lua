@@ -3,7 +3,7 @@
 -- are not in a bibliography database (thebibliography entries).  For
 -- citations with a prefix or suffix, emit citeproc's own placeholder markup
 -- for unknown keys instead, which tex2html.el then links to the entries.
-function Cite(el)
+local function keep(el)
   local has_extra = false
   for _, c in ipairs(el.citations) do
     if #c.suffix > 0 or #c.prefix > 0 then has_extra = true end
@@ -27,4 +27,10 @@ function Cite(el)
   local ids = {}
   for _, c in ipairs(el.citations) do ids[#ids + 1] = c.id end
   return pandoc.Span(out, {class = "citation", ["data-cites"] = table.concat(ids, " ")})
+end
+
+-- Leave documents with a real bibliography (e.g. \bibliography{...}) to citeproc.
+function Pandoc(doc)
+  if doc.meta.bibliography or doc.meta.references then return nil end
+  return doc:walk({Cite = keep})
 end
