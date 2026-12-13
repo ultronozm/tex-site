@@ -45,7 +45,8 @@ scratch=$(mktemp -d "$(dirname -- "$converted_file")/.tex2html.XXXXXX")
 pending="$scratch/page.html"
 trap 'rm -f -- "$pending"; rmdir -- "$scratch"' EXIT
 preprocess < "$file" |
-    "${pandoc[@]}" "${flags[@]}" --standalone --citeproc --toc > "$pending"
+    "${pandoc[@]}" "${flags[@]}" --standalone \
+        --lua-filter "$script_dir/keep-pinpoints.lua" --citeproc --toc > "$pending"
 
 emacs -Q --batch -l "$script_dir/tex2html.el" \
     --eval '(tex2html-postprocess-file (pop command-line-args-left) (pop command-line-args-left))' \
