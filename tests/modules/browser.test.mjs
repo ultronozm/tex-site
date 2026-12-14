@@ -243,3 +243,14 @@ test("comments still defaults to the lazy giscus script", async t => {
   assert.equal(requests.filter(url => url === giscus + "/client.js").length, 1);
   assert.deepEqual(browser.errors, []);
 });
+
+test("a problem sign-in return is cleaned on pages without the exercises script", async t => {
+  for (const transport of ["script", "iframe"]) {
+    const {browser, requests} = await commentsBrowser(t, {...settings, transport});
+    const url = root + "sub/sheet.html";
+    await browser.go(url + "?giscus=token&tex-site-solution=gone", discussion);
+    assert.equal(await browser.evaluate("location.href"), url + "#gone");
+    assert.ok(!requests.some(request => request.startsWith(giscus)));
+    assert.deepEqual(browser.errors, []);
+  }
+});

@@ -44,6 +44,7 @@ recovery of solutions whose exercises no longer appear in the collection.
 | `indexPanel` | `true` | Generate **Your progress…** on the index, including backup, feedback settings, and sync controls as applicable.  Index links still show counts when the panel is disabled. |
 | `indexLinks` | `"all"` | Annotate every index link to an opted-in sheet.  Set `"chapters"` to show counts on chapter entries only, with the explicit link opt-in described below. |
 | `sync.endpoint` | Unset | URL of the site's independently deployed sync Worker. |
+| `shared` | Unset | Add a closed [Shared solutions](#shared-solutions) discussion to each labeled exercise. |
 | `feedback.providers` | `[]` | Enable feedback and copy-prompt controls using `"anthropic"`, `"openai"`, or both.  The first is the default for a new reader. |
 | `feedback.models` | `claude-sonnet-5-5`, `gpt-6.2-sol` | Override the default model ID for each enabled provider, using the provider name as the key.  Readers can choose their own model in the index settings. |
 | `feedback.preamble` | Uses `site.title` | Opening text for the prompt.  The site ID is used when the title is absent. |
@@ -111,6 +112,94 @@ mode.  The toolbar includes entries from additional LaTeX labels attached to
 anchors in the heading.  If any of those labels sets `afterDone`, the combined
 tool follows the same completion rule.
 
+### Shared solutions
+
+Enable Discussions in the workbook repository, install the giscus GitHub
+app and create an announcement category named **Solutions**.  Copy the
+repository and category IDs from giscus.  Add `shared` to the existing
+`modules.exercises` object, keeping the site's ID and document selection.
+
+```json
+{
+  "site": {"id": "my-exercises"},
+  "modules": {
+    "exercises": {
+      "documents": ["*"],
+      "shared": {
+        "repo": "owner/repository",
+        "repoId": "REPOSITORY_ID",
+        "category": "Solutions",
+        "categoryId": "SOLUTIONS_CATEGORY_ID"
+      }
+    }
+  }
+}
+```
+
+All four strings are required.  The optional `termPrefix` defaults to
+`site.id`.  Problem threads use the giscus **specific** mapping with
+`strict: "1"` and `inputPosition: "top"`.
+
+**Compatibility contract.**  Once published, a problem's term must never
+change.  Keep the prefix and the problem's original identity.
+
+- A problem with a [stable tag](#stable-tags) uses `<termPrefix>/tag/<TAG>`,
+  for example `my-exercises/tag/2C3D`.
+- An untagged problem uses `<termPrefix>/<sheet ID>/<label>`.  The sheet ID
+  is the leading timestamp, and the label is the problem's first LaTeX
+  label.  For example, `20261215T015000--limits__workbook.tex` and
+  `pr:one` give `my-exercises/20261215T015000/pr:one`.  The title slug
+  never enters the term.  For plain filenames without a timestamp, keep
+  the stem fixed as the sheet ID, for example `sheet` for `sheet.tex`.
+- For a move or relabeling, [record the move](#splitting-a-chapter) in
+  `modules.exercises.aliases`.  Put the original ID **first** after the
+  destination in the TSV.  Use the original tag if there was one, otherwise
+  the original `FILE.tex#label`.  This first alias determines the term even
+  if the destination has a new tag.  Append later locations after it on
+  subsequent moves.  Preserve this order when updating the TSV.
+
+Renumbering and changes to a timestamped sheet's title leave the thread
+intact.  Choose whether to tag an exercise before publishing its thread.
+Adding a tag to a previously untagged problem without retaining its
+original identity would change the term.
+
+In both full-page and one-at-a-time mode, **Shared solutions** sits in
+the same row as **Write solution** or **View solution**.  Press it to open
+the panel below the row, and press it again to close it.  The panel starts
+closed.  Printing omits the row and the panel.
+
+Anyone can read the thread.  A single button, **Share my solution**,
+appears above it.  The button stays enabled even without a local
+solution.  Pressing it then shows “Write a solution first.”
+
+Opening the thread loads an iframe from giscus.app.  Page [comments](#comments)
+are optional.  The frame uses their `theme` and `lang` settings when
+present, otherwise `preferred_color_scheme` and `en`.  Allow
+`https://giscus.app` in `frame-src`.  The same sign-in and privacy
+considerations as for the comments iframe apply.  The sign-in return
+uses `tex-site-solution` to reopen the problem's thread.  Browsers without
+support for atomic DOM moves warn before a reading mode switch reloads
+threads and discards unposted drafts.
+
+**Share my solution** copies the sheet title, problem number, label, local
+date and current solution, ending with “Shared under CC BY 4.0.”  The
+copy omits referee feedback.  It converts TeX math delimiters to GitHub
+Markdown, keeps dollar math and code, and replaces
+`\ref` and `\eqref` with the number on the sheet or the label in backticks.
+GitHub does not define the workbook's own macros.
+
+A short message beside the button tells the reader to paste the text
+into the discussion and post it.  If clipboard access fails, the full
+post appears selected in a read-only text box for manual copying.
+Posts are public under the reader's GitHub name.  Editing a local
+solution never changes a public post.
+
+A successful clipboard copy saves the date and a hash of the original
+solution under `SITE-ID:shared:PROGRESS-ID`, even if the reader decides
+against posting.  A later edit shows “Changed since you last shared it.”
+inside the panel while the solution is nonempty.  **Dismiss** deletes
+the copy record.
+
 ### Reader storage and backups
 
 **Never change `site.id` once readers have saved progress.**  Keep the origin,
@@ -122,8 +211,9 @@ completion for every ID in the array.
 
 Progress stays in the browser by default.  Under the `SITE-ID:` prefix,
 local storage holds marks, solutions, saved statement excerpts, feedback,
-the require-solution setting, and timestamps for edits and deletions.  A
-timestamp key is `SITE-ID:sync-timestamp:` followed by the full progress key.
+sharing dates and hashes, the require-solution setting, and timestamps for
+edits and deletions.  A timestamp key is `SITE-ID:sync-timestamp:` followed
+by the full progress key.
 Statement excerpts are capped at 4,096 UTF-8 bytes.  Longer statements also
 store a hash of the full statement.  The reading mode, last visit, and
 selected card stay on the device.  Session storage can restore the position
@@ -131,11 +221,12 @@ within a card on reload.  Opening a sheet records the last visit and restores
 the selected card.  When a reader has a sync code, sync starts automatically
 on page load.
 
-JSON backups contain marks, solutions, snapshots, feedback, and any local
-history of records replaced by sync.  Import adds marks and restores the
-first available solution and feedback per exercise, plus orphan records and
-replacement history.  The original workbook client exports replacement
-history and leaves its existing history in place during import.  Markdown
+JSON backups contain marks, solutions, snapshots, feedback, sharing dates
+and hashes, and any local history of records replaced by sync.  Import adds
+marks and restores the first available solution, feedback and sharing record
+per exercise, plus orphan records and replacement history.  The original
+workbook client exports replacement history and leaves its existing
+history in place during import.  Markdown
 and JSON exports contain readable solution text.  Scripts on the same
 origin can access browser storage.
 
@@ -190,18 +281,20 @@ and feedback under the old IDs.  The alias lookup itself leaves saved
 records in place until the reader changes them.  Keep the aliases for
 readers who may return later or import an older backup.  If you move an
 exercise again, use the latest ID as the destination and list all prior IDs
-on its row.  If you retire the destination exercise, remove its alias rows
-so they cannot attach to a later exercise that reuses its label.  The build
-warns when a destination matches by filename and label at a location with
-a retired tag.
+on its row.  For [shared solutions](#shared-solutions), keep the original
+ID first among the old IDs.  If you retire the destination exercise, remove
+its alias rows so they cannot attach to a later exercise that reuses its
+label.  The build warns when a destination matches by filename and label at
+a location with a retired tag.
 
 ### Sync setup
 
 With sync enabled and a reader connected, the browser sends encrypted
 snapshots to the site's own Worker.  Snapshots contain marks, solutions,
-statement excerpts, feedback, and the require-solution setting.  The sync
-code, reading position, provider keys, and history of replaced records stay
-on-device.  The Worker receives an opaque identifier, ciphertext, and HTTP
+statement excerpts, feedback, sharing dates and hashes, and the
+require-solution setting.  The sync code, reading position, provider keys,
+and history of replaced records stay on-device.  The Worker receives an
+opaque identifier, ciphertext, and HTTP
 request metadata.  Anyone with the six-word code can read or change the
 corresponding progress.
 

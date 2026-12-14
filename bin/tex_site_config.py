@@ -173,6 +173,15 @@ def validate_exercises(options, errors):
         errors.append(f"{location}.reviewLabels: expected nonempty label globs")
     if "reviewName" in options and (not isinstance(options["reviewName"], str) or not options["reviewName"].strip()):
         errors.append(f"{location}.reviewName: expected a nonempty string")
+    if "shared" in options:
+        shared = options["shared"]
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", shared.get("repo", ""), re.ASCII):
+            errors.append(f"{location}.shared.repo: expected owner/repository")
+        for key in ("repoId", "category", "categoryId", "termPrefix"):
+            if key == "termPrefix" and key not in shared:
+                continue
+            if not shared.get(key, "").strip():
+                errors.append(f"{location}.shared.{key}: expected a nonempty string")
     if "endpoint" in options.get("sync", {}):
         endpoint = options["sync"]["endpoint"]
         try:

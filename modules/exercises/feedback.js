@@ -417,7 +417,8 @@ export function startFeedback({
     meta.append(attribution, stale, renew, dismiss);
     result.append(meta, content);
     menu.append(request, setup, copy, stored);
-    viewer.before(toggle, menu);
+    const firstPanel = area.querySelector(":scope > .shared-solutions") ?? viewer;
+    firstPanel.before(toggle, menu);
     area.append(status, result);
     toggle.hidden = result.hidden = true;
 

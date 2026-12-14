@@ -6,7 +6,19 @@
   const {id: siteId} = config.site;
   const siteTitle = config.site.title || siteId;
   const namespace = siteId + ":";
-  const isSheet = Boolean(document.querySelector('meta[name="tex-site:source"]'));
+  const source = document.querySelector('meta[name="tex-site:source"]');
+  const isSheet = Boolean(source);
+  const shared = isSheet && options.shared;
+  const query = options.shared && new URLSearchParams(location.search);
+  const returningProblem = query && query.get("giscus") && query.get("tex-site-solution");
+  if (query && query.get("giscus") && !config.modules.comments) {
+    // Handle a return even if the original exercise is no longer on this page.
+    import("../comments/comments.js").catch(() => {
+      const clean = new URL(location.href);
+      clean.searchParams.delete("giscus");
+      history.replaceState(history.state, "", clean);
+    });
+  }
   const environments = options.environments ?? ["problem", "exercise"];
   const reviewName = options.reviewName ?? "review problems";
   const problemSelector = "div:is(" + environments.map(kind => "." + CSS.escape(kind)).join(", ") + ")";
@@ -17,6 +29,7 @@
   const solutionPrefix = namespace + "solution:";
   const snapshotPrefix = namespace + "statement:";
   const feedbackPrefix = namespace + "feedback:";
+  const sharedPrefix = namespace + "shared:";
   let refreshFeedback;
   const requireSolutionKey = namespace + "require-solution";
   const endpoint = options.sync?.endpoint;
@@ -27,12 +40,22 @@
   try {
     storage = window.localStorage;
   } catch {
+    // Public threads remain readable even when the editor cannot store progress.
+    if (shared) {
+      for (const problem of document.querySelectorAll(`${problemSelector}[data-progress-ids]`)) {
+        const area = make("div", "problem-solution");
+        problem.append(area);
+        const heading = problem.querySelector(":scope > p:first-of-type > strong:first-child");
+        addSharedSolutions(area, problem, JSON.parse(problem.dataset.progressIds),
+          heading?.textContent.trim() || problem.id, () => "");
+      }
+    }
     return;
   }
 
   function isProgressKey(key) {
     return key === requireSolutionKey || key.startsWith(prefix) || key.startsWith(solutionPrefix) ||
-      key.startsWith(snapshotPrefix) || key.startsWith(feedbackPrefix);
+      key.startsWith(snapshotPrefix) || key.startsWith(feedbackPrefix) || key.startsWith(sharedPrefix);
   }
 
   function writeProgress(key, value) {
@@ -130,36 +153,49 @@
       typeof record.date === "string" && Number.isFinite(Date.parse(record.date));
   }
 
-  function readFeedback(ids) {
+  function validShare(record) {
+    return record && typeof record.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(record.date) &&
+      record.hash === (record.hash >>> 0);
+  }
+
+  function readRecord(ids, prefix, valid) {
     for (const id of ids) {
       try {
-        const record = JSON.parse(storage.getItem(feedbackPrefix + id));
-        if (validFeedback(record)) return record;
+        const record = JSON.parse(storage.getItem(prefix + id));
+        if (valid(record)) return record;
       } catch {
-        // An invalid record does not hide feedback under an older ID.
+        // An invalid record does not hide a record under an older ID.
       }
     }
     return null;
   }
 
-  function saveFeedback([id, ...aliases], {text, hash, model, date}) {
-    writeProgress(feedbackPrefix + id, JSON.stringify({text, hash, model, date}));
+  function readFeedback(ids) {
+    return readRecord(ids, feedbackPrefix, validFeedback);
+  }
+
+  function saveFeedback(ids, {text, hash, model, date}) {
+    saveRecord(ids, feedbackPrefix, {text, hash, model, date});
+  }
+
+  function saveRecord([id, ...aliases], prefix, record) {
+    writeProgress(prefix + id, JSON.stringify(record));
     for (const alias of aliases) {
-      const key = feedbackPrefix + alias;
+      const key = prefix + alias;
       if (storage.getItem(key) !== null) writeProgress(key, null);
     }
   }
 
-  function readAllFeedback() {
-    const feedback = new Map();
+  function readRecords(prefix, valid) {
+    const records = new Map();
     for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i);
-      if (!key?.startsWith(feedbackPrefix)) continue;
-      const id = key.slice(feedbackPrefix.length);
-      const record = readFeedback([id]);
-      if (record) feedback.set(id, record);
+      if (!key?.startsWith(prefix)) continue;
+      const id = key.slice(prefix.length);
+      const record = readRecord([id], prefix, valid);
+      if (record) records.set(id, record);
     }
-    return feedback;
+    return records;
   }
 
   function make(tag, className, text = "") {
@@ -210,25 +246,68 @@
     if (math.length) typesetSolution(math, () => container.isConnected).catch(() => {});
   }
 
-  // \ref{pr:label} in a solution names an item of this sheet by its label,
-  // which stays the same when the sheet is renumbered.
-  function reference(label) {
-    const target = document.getElementById(label);
-    const number = target?.querySelector(":scope > p:first-of-type > strong:first-child")
-      ?.textContent.match(/\d+(?:\.\d+)*/)?.[0];
-    if (!number) return make("code", "", `\\ref{${label}}`);
+  function referenceNumber(label) {
+    let target = document.getElementById(label);
+    if (!target) return;
+    // Extra labels in a numbered heading refer to the same statement.
+    if (target.matches("span[data-label]")) target = target.closest("div[data-tex-kind]") ?? target;
+    if (target.dataset.texNumber) return target.dataset.texNumber;
+    const heading = target.querySelector(":scope > p:first-of-type > strong:first-child");
+    if (heading) return heading.textContent.match(/\d+(?:\.\d+)*/)?.[0];
+    if (target.matches("h1,h2,h3,h4,h5,h6")) return target.textContent.match(/^§([\w.]+?)\.\s/)?.[1];
+
+    // A display's extra anchors precede its math span.  Read the original
+    // TeX even after MathJax has replaced the visible equation.
+    let display = target;
+    while (display?.matches("span[id]:empty")) display = display.nextElementSibling;
+    if (display?.matches(".math.display")) {
+      for (const row of sourceText(display).split(/\\\\/)) {
+        if (!row.includes(`\\label{${label}}`)) continue;
+        const tag = row.match(/\\tag\*?\{([^{}]+)\}/)?.[1];
+        if (tag && tag !== "??") return tag;
+      }
+    }
+  }
+
+  function reference(label, command) {
+    const number = referenceNumber(label);
+    if (!number) return make("code", "", command);
     const link = make("a", "", number);
     link.href = "#" + label;
     return link;
   }
 
+  // Protect code and math before interpreting Markdown punctuation.  The
+  // clipboard and the preview must agree on where a formula starts and ends.
+  function replaceLiterals(source, replace) {
+    return source.replace(
+      /`([^`\n]+)`|(\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\])|(\\\(([\s\S]+?)\\\)|\$((?:\\.|[^$\\\n])+)\$)|(\\\$)|\\(?:eq)?ref\{([^{}\s]+)\}/g,
+      replace);
+  }
+
+  function githubMarkdown(source) {
+    const resolve = (_, label) => referenceNumber(label) ?? `\`${label}\``;
+    const references = text => text.replace(/\\(?:eq)?ref\{([^{}\s]+)\}/g, resolve);
+    // Fenced code can contain arbitrary TeX examples, including delimiters.
+    return source.split(/(^[ \t]*```[^\n]*\n[\s\S]*?(?:^[ \t]*```[^\n]*$|(?![\s\S])))/m)
+      .map((part, index) => index % 2 ? part : replaceLiterals(part,
+        (token, code, display, doubled, brackets, formula, parens, dollars, dollar, ref, offset) => {
+          if (ref) return resolve(token, ref);
+          if (parens) return `$${references(parens.trim())}$`;
+          if (brackets) {
+            const before = offset && part[offset - 1] !== "\n" ? "\n" : "";
+            const after = part[offset + token.length];
+            return `${before}$$\n${references(brackets.trim())}\n$$${after && after !== "\n" ? "\n" : ""}`;
+          }
+          return display || formula ? references(token) : token;
+        })).join("");
+  }
+
   function inlineMarkdown(parent, source, math) {
     const literals = [];
     // Reader and model text only enter the DOM as text nodes.
-    // Protect math and code before interpreting Markdown punctuation.
-    const text = source.replace(/\0/g, "�").replace(
-      /`([^`\n]+)`|(\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\])|(\\\(([\s\S]+?)\\\)|\$((?:\\.|[^$\\\n])+)\$)|(\\\$)|\\ref\{([\w:.-]+)\}/g,
-      (_, code, display, doubled, brackets, formula, parens, dollars, dollar, ref) => {
+    const text = replaceLiterals(source.replace(/\0/g, "�"),
+      (token, code, display, doubled, brackets, formula, parens, dollars, dollar, ref) => {
         if (display) {
           const span = make("span", "solution-math solution-display", display);
           math.push([span, doubled ?? brackets, true]);
@@ -238,7 +317,7 @@
           math.push([span, parens ?? dollars]);
           literals.push(span);
         } else if (ref) {
-          literals.push(reference(ref));
+          literals.push(reference(ref, token));
         } else {
           literals.push(code ? make("code", "", code) : document.createTextNode("$"));
         }
@@ -412,14 +491,22 @@
   async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
+      return true;
     } catch {
       const area = make("textarea", "", text);
       area.style.position = "fixed";
       area.style.opacity = "0";
       document.body.append(area);
-      area.select();
-      document.execCommand("copy");
-      area.remove();
+      const previous = document.activeElement;
+      try {
+        area.select();
+        return document.execCommand("copy");
+      } catch {
+        return false;
+      } finally {
+        area.remove();
+        previous?.focus({preventScroll: true});
+      }
     }
   }
 
@@ -568,8 +655,7 @@
     copy.append(glyph("M2.5 2.5h5l6 6-5 5-6-6z", "M5.2 5.2h.01"));
     let timer;
     copy.addEventListener("click", async () => {
-      await copyText(ref);
-      note.textContent = `Copied ${ref}`;
+      note.textContent = await copyText(ref) ? `Copied ${ref}` : "Could not copy the reference.";
       tools.classList.add("item-tools-active");
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -582,6 +668,144 @@
     tools.append(copy);
     item.classList.add("has-item-tools");
     item.append(tools);
+  }
+
+  function solutionTerm(problem, ids) {
+    const prefix = shared.termPrefix ?? siteId;
+    // The first appended alias is the original identity, even if a move
+    // assigned a new tag.  Preset progress IDs need not be tags or aliases.
+    const alias = ids[problem.dataset.progressBaseCount];
+    const badge = problem.querySelector(":scope > .stable-tag");
+    const original = alias ?? badge?.textContent.trim().replace(/^Tag\s+/, "");
+    if (original && !original.includes("#")) return `${prefix}/tag/${original}`;
+    const [file, label] = original ? original.split("#") : [source.content, problem.id];
+    const stem = file.replace(/\.tex$/, "");
+    const sheet = stem.match(/^\d{8}T\d{6}/)?.[0] ?? stem;
+    return `${prefix}/${sheet}/${label}`;
+  }
+
+  function addSharedSolutions(area, problem, ids, heading, currentSolution) {
+    const label = problem.id;
+    const toggle = solutionLink("Shared solutions");
+    const thread = make("div", "shared-solutions");
+    thread.id = `shared-solutions-${label}`;
+    thread.hidden = true;
+    toggle.setAttribute("aria-label", `Shared solutions for ${heading}`);
+    toggle.setAttribute("aria-controls", thread.id);
+    toggle.setAttribute("aria-expanded", "false");
+    area.append(toggle, thread);
+
+    const contents = document.createDocumentFragment();
+    let controls;
+    function setOpen(open) {
+      thread.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      if (!open) {
+        // Remove all text from find-in-page, but leave the iframe connected
+        // so an unfinished post survives closing and reopening the panel.
+        contents.append(...thread.querySelectorAll(":scope > :not(iframe)"));
+        return;
+      }
+      thread.prepend(contents);
+      if (!controls) controls = sharingControls(thread, label, ids, heading, currentSolution);
+      else controls.refresh(true);
+      loadThread();
+    }
+    toggle.addEventListener("click", () => setOpen(thread.hidden));
+    if (returningProblem === label) {
+      // Run after the comments module's document listener has initialized.
+      window.addEventListener("DOMContentLoaded", () => setOpen(true), {once: true});
+    }
+
+    async function loadThread() {
+      const {status} = controls;
+      try {
+        if (!config.modules.comments) await import("../comments/comments.js");
+        if (thread.hidden || thread.querySelector("iframe")) return;
+        thread.dispatchEvent(new CustomEvent("tex-site:solution-thread", {
+          bubbles: true, detail: {term: solutionTerm(problem, ids), heading, label},
+        }));
+        if (thread.querySelector("iframe")) return;
+      } catch {
+        // The local comments script may be unavailable offline.
+      }
+      status.textContent = "Could not load shared solutions.  Close and reopen to try again.";
+    }
+    return () => controls?.refresh();
+  }
+
+  function sharingControls(thread, label, ids, heading, currentSolution) {
+    const group = make("div", "solution-sharing");
+    const button = solutionLink("Share my solution");
+    button.setAttribute("aria-label", `Share my solution for ${heading}`);
+    const status = make("span", "solution-status");
+    status.setAttribute("role", "status");
+    const change = make("div", "solution-note solution-share-change", "Changed since you last shared it.");
+    const dismiss = solutionLink("Dismiss");
+    dismiss.setAttribute("aria-label", `Dismiss sharing reminder for ${heading}`);
+    change.append(" ", dismiss);
+    group.append(button, " ", status, change);
+    thread.append(group);
+
+    let previous, manual;
+    function refresh(reopened = false) {
+      const text = currentSolution();
+      if (reopened || text !== previous) {
+        status.textContent = "";
+        manual?.remove();
+        manual = null;
+      }
+      previous = text;
+      const record = text.trim() && readRecord(ids, sharedPrefix, validShare);
+      change.hidden = !record || statementHash(text) === record.hash;
+    }
+    refresh();
+
+    dismiss.addEventListener("click", () => {
+      try {
+        for (const id of ids) {
+          if (storage.getItem(sharedPrefix + id) !== null) writeProgress(sharedPrefix + id, null);
+        }
+        refresh();
+        button.focus();
+      } catch {
+        status.textContent = "Could not dismiss.  Try again.";
+      }
+    });
+
+    button.addEventListener("click", async () => {
+      const text = currentSolution();
+      if (!text.trim()) {
+        status.textContent = "Write a solution first.";
+        return;
+      }
+      const title = document.querySelector("h1.title");
+      const sheet = (title ? sourceText(title) : document.title).replace(/\s+/g, " ").trim();
+      const now = new Date();
+      const date = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+      const header = `${sheet} · ${heading} (${label}) · ${date}`;
+      const post = `${header}\n\n${githubMarkdown(text)}\n\nShared under CC BY 4.0.`;
+      manual?.remove();
+      if (!await copyText(post)) {
+        status.textContent = "Copy this text, paste it in the discussion below and post it.";
+        manual = make("textarea", "solution-copy", post);
+        manual.readOnly = true;
+        manual.setAttribute("aria-label", `Copy this solution for ${heading}`);
+        status.after(manual);
+        manual.focus();
+        manual.select();
+        return;
+      }
+      status.textContent = "Copied; paste it in the discussion below and post it.";
+      try {
+        saveRecord(ids, sharedPrefix, {date, hash: statementHash(text)});
+        refresh();
+      } catch {
+        // The post is still on the clipboard even if we cannot track edits.
+      }
+      if (!thread.hidden) thread.querySelector("iframe")?.focus();
+    });
+    return {status, refresh};
   }
 
   const solutionEditors = [];
@@ -622,11 +846,14 @@
     const status = make("span", "solution-status");
     status.setAttribute("role", "status");
     actions.append(done, status);
-    area.append(view, toggle, actions, viewer);
+    area.append(view, toggle, actions);
     problem.append(area);
     let editor, input, note, preview, timer, revision = 0, viewRevision = 0;
     let saved = "";
     let dirty = false;
+    const refreshShare = shared ? addSharedSolutions(area, problem, ids, label,
+      () => editor && !editor.hidden ? input.value : saved) : null;
+    area.append(viewer);
     const change = make("div", "solution-statement-change");
     change.hidden = true;
     const earlier = make("details", "");
@@ -736,6 +963,7 @@
         dirty = true;
         status.textContent = "Could not save in this browser.";
       }
+      refreshShare?.();
     }
 
     function close() {
@@ -767,7 +995,8 @@
         input.placeholder = "Markdown and TeX";
         preview = make("div", "solution-preview mathjax_ignore");
         editor.append(note, input, preview);
-        area.append(editor);
+        if (shared) viewer.after(editor);
+        else area.append(editor);
         input.addEventListener("input", () => {
           grow();
           save();
@@ -801,6 +1030,7 @@
     toggle.addEventListener("click", () => open());
     view.addEventListener("click", () => (viewer.hidden ? showViewer() : hideViewer()));
     refreshLink();
+    refreshShare?.();
     solutionEditors.push(() => {
       const previous = saved;
       refreshLink();
@@ -816,6 +1046,7 @@
         updatePreview();
       }
       if (editor && !editor.hidden) updateStatementNotice(preview);
+      refreshShare?.();
     });
     feedbackProblems.push({
       problem, ids, area, viewer,
@@ -1147,8 +1378,10 @@
       };
       const snapshots = solutions.map(([id]) => [id, readSnapshot(id)]).filter(([, record]) => record);
       if (snapshots.length) backup.snapshots = Object.fromEntries(snapshots);
-      const feedback = readAllFeedback();
+      const feedback = readRecords(feedbackPrefix, validFeedback);
       if (feedback.size) backup.feedback = Object.fromEntries(feedback);
+      const shares = readRecords(sharedPrefix, validShare);
+      if (shares.size) backup.shared = Object.fromEntries(shares);
       try {
         const replaced = JSON.parse(storage.getItem(syncBackupKey));
         if (Array.isArray(replaced) && replaced.length) backup.replacedEntries = replaced;
@@ -1217,6 +1450,7 @@
           if (!window.confirm("Delete this saved solution and its statement snapshot and feedback?")) return;
           saveSolution([id], "");
           if (storage.getItem(feedbackPrefix + id) !== null) writeProgress(feedbackPrefix + id, null);
+          if (storage.getItem(sharedPrefix + id) !== null) writeProgress(sharedPrefix + id, null);
           renderOrphans();
           (orphans.hidden ? panel.querySelector("summary") : orphanSummary).focus();
         });
@@ -1262,20 +1496,13 @@
       let backup;
       try {
         backup = JSON.parse(await selected.text());
-        const solutions = backup?.solutions;
-        const snapshots = backup?.snapshots;
-        const feedback = backup?.feedback;
+        const validMap = (map, valid) => map === undefined || (map && typeof map === "object" &&
+          !Array.isArray(map) && Object.entries(map).every(([id, value]) => id && valid(value)));
         if (backup?.version !== 1 || !Array.isArray(backup.done) ||
             !backup.done.every(id => typeof id === "string" && id.length > 0) ||
-            (solutions !== undefined && (!solutions || typeof solutions !== "object" ||
-              Array.isArray(solutions) || !Object.entries(solutions).every(([id, text]) =>
-                id && typeof text === "string" && text.trim()))) ||
-            (snapshots !== undefined && (!snapshots || typeof snapshots !== "object" ||
-              Array.isArray(snapshots) || !Object.entries(snapshots).every(([id, snapshot]) =>
-                id && validSnapshot(snapshot)))) ||
-            (feedback !== undefined && (!feedback || typeof feedback !== "object" ||
-              Array.isArray(feedback) || !Object.entries(feedback).every(([id, record]) =>
-                id && validFeedback(record))))) {
+            !validMap(backup.solutions, text => typeof text === "string" && text.trim()) ||
+            !validMap(backup.snapshots, validSnapshot) || !validMap(backup.feedback, validFeedback) ||
+            !validMap(backup.shared, validShare)) {
           throw new Error("Invalid progress backup");
         }
       } catch {
@@ -1293,14 +1520,19 @@
         for (const [id, text] of solutions) {
           if (!knownIds.has(id)) saveSolution([id], text, snapshots.get(id));
         }
-        const feedback = new Map(Object.entries(backup.feedback ?? {}));
-        for (const {ids} of destinations) {
-          const id = ids.find(id => feedback.has(id));
-          if (id) saveFeedback(ids, feedback.get(id));
+        function restoreRecords(map, save) {
+          if (!map) return;
+          const records = new Map(Object.entries(map));
+          for (const {ids} of destinations) {
+            const id = ids.find(id => records.has(id));
+            if (id) save(ids, records.get(id));
+          }
+          for (const [id, record] of records) {
+            if (!knownIds.has(id)) save([id], record);
+          }
         }
-        for (const [id, record] of feedback) {
-          if (!knownIds.has(id)) saveFeedback([id], record);
-        }
+        restoreRecords(backup.feedback, saveFeedback);
+        restoreRecords(backup.shared, (ids, {date, hash}) => saveRecord(ids, sharedPrefix, {date, hash}));
         let imported = "Progress imported.";
         if (Array.isArray(backup.replacedEntries) && backup.replacedEntries.length) {
           try {
@@ -1320,12 +1552,16 @@
     panel.querySelector("[data-clear]").addEventListener("click", () => {
       if (!window.confirm(`Clear all saved progress for ${siteTitle}?`)) return;
       const solutions = readSolutions();
-      const feedback = readAllFeedback();
-      const clearSolutions = (solutions.size || feedback.size) && window.confirm("Also clear all saved solutions and feedback?");
+      const feedback = readRecords(feedbackPrefix, validFeedback);
+      const shares = readRecords(sharedPrefix, validShare);
+      const clearSolutions = (solutions.size || feedback.size || shares.size) && window.confirm(shares.size
+        ? "Also clear all saved solutions, feedback and sharing dates?  Public posts will remain on GitHub."
+        : "Also clear all saved solutions and feedback?");
       readDone().forEach(id => writeProgress(prefix + id, null));
       if (clearSolutions) {
         for (const id of solutions.keys()) saveSolution([id], "");
         for (const id of feedback.keys()) writeProgress(feedbackPrefix + id, null);
+        for (const id of shares.keys()) writeProgress(sharedPrefix + id, null);
       }
       status.textContent = clearSolutions ? "Progress and solutions cleared." : "Progress cleared.";
       render();
@@ -1336,7 +1572,7 @@
     if (event.storageArea !== storage) return;
     const solutionChanged = !event.key || event.key.startsWith(solutionPrefix) || event.key.startsWith(snapshotPrefix);
     if (solutionChanged || event.key.startsWith(prefix)) render();
-    if (solutionChanged) solutionEditors.forEach(update => update());
+    if (solutionChanged || event.key.startsWith(sharedPrefix)) solutionEditors.forEach(update => update());
     refreshFeedback?.();
   });
   window.addEventListener("pageshow", render);
@@ -1361,7 +1597,7 @@
     import("./sync.js").then(({startSync}) => {
       scheduleSync = startSync({
         namespace, endpoint, storage, isProgressKey, stampPrefix, backupKey: syncBackupKey,
-        optionalPrefixes: {feedback: feedbackPrefix, snapshots: snapshotPrefix}, panel,
+        optionalPrefixes: {feedback: feedbackPrefix, snapshots: snapshotPrefix, shared: sharedPrefix}, panel,
         refresh() {
           render();
           updateSetting();
@@ -1648,7 +1884,7 @@
       return;
     }
     newEntry();
-    const target = revealHash && targetFor(location.hash);
+    const target = revealHash && (returningProblem ? document.getElementById(returningProblem) : targetFor(location.hash));
     const linked = target ? cardFor(target) : -1;
     const remembered = cards.findIndex(({key}) => key === savedCard);
     show(linked >= 0 ? linked : Math.max(0, remembered), linked >= 0 ? target : null);
@@ -1707,6 +1943,25 @@
     if (!position.contains(event.target) && !list.contains(event.target)) closeList();
   });
 
+  // Moving an iframe with insertBefore reloads it and loses an unposted
+  // draft.  Atomic moves require both parents to be connected.
+  function moveNode(parent, node, before = null) {
+    if (shared && parent.moveBefore && node.querySelector?.(".shared-solutions iframe")) {
+      parent.moveBefore(node, before);
+    } else {
+      parent.insertBefore(node, before);
+    }
+  }
+
+  function wouldReloadThreads() {
+    return shared && !document.body.moveBefore && document.querySelector(".shared-solutions iframe");
+  }
+
+  function confirmModeChange() {
+    return !wouldReloadThreads() ||
+      window.confirm("Switching reading modes will reload shared solutions and discard unposted drafts.  Continue?");
+  }
+
   function enter(state, revealHash = true) {
     const groups = [];
     const hintNodes = [];
@@ -1753,6 +2008,8 @@
       slide.tabIndex = 0;
       slide.inert = true;
       const content = make("div", "reading-card-content");
+      slide.append(content);
+      deck.append(slide);
       for (const node of nodes) {
         if (node.matches?.("h1, h2, h3, h4, h5, h6")) {
           const heading = node.cloneNode(true);
@@ -1764,11 +2021,9 @@
           contents.append(node);
           content.append(contents);
         } else {
-          content.append(node);
+          moveNode(content, node);
         }
       }
-      slide.append(content);
-      deck.append(slide);
       const label = problem?.querySelector(":scope > p:first-of-type > strong:first-child")?.textContent.trim();
       return {slide, problem, key: problem ? problem.id || String(index) : "trailing",
         label: label || "End of sheet", section};
@@ -1796,7 +2051,7 @@
     clearTimeout(saveTimer);
     closeList();
     restoreHints.forEach(restore => restore());
-    for (const node of restoreNodes) deck.before(node);
+    for (const node of restoreNodes) moveNode(deck.parentNode, node, deck);
     deck.remove();
     hiddenHints.remove();
     deck = cards = hiddenHints = restoreNodes = restoreHints = null;
@@ -1867,6 +2122,7 @@
       glyph("M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10", "item-focus-in"),
       glyph("M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5", "item-focus-out"));
     focus.addEventListener("click", () => {
+      if (!confirmModeChange()) return;
       if (deck) {
         exitCards(problem);
         return;
@@ -1883,6 +2139,7 @@
   labelFocus();
 
   toggle.addEventListener("click", () => {
+    if (!confirmModeChange()) return;
     if (deck) {
       exitCards();
     } else {
@@ -1939,6 +2196,11 @@
   let printState;
   window.addEventListener("beforeprint", () => {
     if (!deck) return;
+    // Without atomic moves, print the cards and original hints in place.
+    if (wouldReloadThreads()) {
+      hiddenHints.hidden = false;
+      return;
+    }
     printState = {
       position: snapshot(),
       open: [...deck.querySelectorAll("details")].map(details => details.open),
@@ -1946,7 +2208,10 @@
     leave();
   });
   window.addEventListener("afterprint", () => {
-    if (!printState) return;
+    if (!printState) {
+      if (hiddenHints) hiddenHints.hidden = true;
+      return;
+    }
     enter(printState.position, false);
     deck.querySelectorAll("details").forEach((details, index) => { details.open = printState.open[index]; });
     cards[current].slide.scrollTop = printState.position.top;

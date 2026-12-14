@@ -47,7 +47,7 @@ The statement of problem ${i + 1}.
 `).join("\n")}`;
 
 export function site({version = "new", sync = true, feedback = true, id = "grh-workbook", table = false,
-  overview = false, review = false, options = {}, itemLinks = {}} = {}) {
+  overview = false, review = false, options = {}, comments, itemLinks = {}} = {}) {
   const records = new Map();
   const writes = [];
   const requests = [];
@@ -64,6 +64,12 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
     records, writes, requests,
     use(next) { version = next; },
     async route({url, method, headers, postData, postDataEntries}) {
+      if (url.startsWith("https://giscus.app/")) {
+        requests.push([url, method]);
+        return new Response(`<!doctype html><textarea></textarea><script>
+          parent.postMessage({giscus: {resizeHeight: 240}}, "*");
+        </script>`, {headers: {"Content-Type": "text/html"}});
+      }
       const path = new URL(url).pathname;
       if (path.startsWith("/v1/")) {
         const body = postData ?? (postDataEntries && Buffer.concat(
@@ -78,7 +84,7 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
       if (file === "index.html" || file === "sheet.html" || file === "blank.html") {
         const sheet = file === "sheet.html";
         const old = version === "old";
-        const config = {site: {id, title: "Test workbook"}, modules: {exercises: {
+        const config = {site: {id, title: "Test workbook"}, modules: {...(sheet && comments && {comments}), exercises: {
           documents: ["sheet.tex"], ...(sync && {sync: {endpoint: origin}}),
           ...(feedback && {feedback: workbookFeedback}), ...(review && {reviewLabels: ["pr:f*"]}), ...options,
         }}};
@@ -92,6 +98,7 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
           ${sheet && overview && !old ? '<meta name="tex-site:exercises-no-reading-cards"><meta name="tex-site:exercises-no-hints">' : ""}
           ${file === "blank.html" ? "" : `<script type="application/json" id="tex-site-config">${JSON.stringify(config)}</script>
           <link rel="stylesheet" href="${css}">
+          ${sheet && comments ? '<script src="tex-site/comments/comments.js" defer></script>' : ""}
           ${old && sheet && feedback ? '<script src="reference-preview.js" defer></script>' : ""}
           <script src="${script}" defer></script>`}</head>
           <body>${sheet ? sheetMarkup(review, itemLinks) : file === "index.html"
@@ -100,6 +107,8 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
         body = '<!DOCTYPE html><title>Other page</title><header id="title-block-header"></header><p>Unrelated prose.</p>';
       } else if (file === "sheet.txt") {
         body = sheetSource;
+      } else if (file === "tex-site/comments/comments.js") {
+        body = await readFile(new URL("../comments/comments.js", moduleDirectory));
       } else if (file.startsWith("tex-site/exercises/")) {
         const asset = file.slice("tex-site/exercises/".length);
         if (!["exercises.js", "exercises.css", "sync.js", "feedback.js", "worker/wordlist.txt"].includes(asset)) {
@@ -117,7 +126,11 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
       }
       const type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" :
         file.endsWith(".html") ? "text/html" : "text/plain";
-      return new Response(body, {headers: {"Content-Type": type, "Cache-Control": "no-store"}});
+      const responseHeaders = {"Content-Type": type, "Cache-Control": "no-store"};
+      if (options.shared && file === "sheet.html") {
+        responseHeaders["Content-Security-Policy"] = "script-src 'self'; frame-src https://giscus.app";
+      }
+      return new Response(body, {headers: responseHeaders});
     },
   };
 }

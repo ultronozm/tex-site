@@ -23,3 +23,13 @@ same origin and nested path against the template Worker with in-memory KV.
 
 The full basic fixture in `tests/fixtures/basic` additionally checks the
 converter's annotations, index, module assets, and published context.
+
+## Live check before releasing shared solutions
+
+The browser tests stub giscus.  In the ERH preview, use the real **Solutions**
+announcement category.  In both full-page and one-at-a-time mode, sign in
+from a problem thread and check that the return opens that problem and
+clears the session token from the URL.  Post, reply and sign out.  For a
+problem without a thread, verify that the first post creates a discussion
+in **Solutions** with [the expected term](../../docs/modules.md#shared-solutions)
+as its title and a link back to the problem.
