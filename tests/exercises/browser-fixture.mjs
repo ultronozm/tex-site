@@ -66,7 +66,9 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
     async route({url, method, headers, postData, postDataEntries}) {
       if (url.startsWith("https://giscus.app/")) {
         requests.push([url, method]);
-        return new Response("<!doctype html><textarea></textarea>", {headers: {"Content-Type": "text/html"}});
+        return new Response(`<!doctype html><textarea></textarea><script>
+          parent.postMessage({giscus: {resizeHeight: 240}}, "*");
+        </script>`, {headers: {"Content-Type": "text/html"}});
       }
       const path = new URL(url).pathname;
       if (path.startsWith("/v1/")) {

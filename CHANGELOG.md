@@ -4,7 +4,9 @@
 
 - Add optional `modules.exercises.shared` discussions for individual
   problems.  Readers can copy a solution to post through giscus and see
-  when their local copy has changed since sharing.
+  when their solution has changed since copying it.  The `shared:` storage
+  keys hold local copy dates and hashes.  The `tex-site-solution` query
+  parameter identifies the problem on return from GitHub sign-in.
 
 ## 1.8.1 (2026-12-14)
 

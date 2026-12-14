@@ -65,11 +65,11 @@
   function useFrames(modules, discussion, options) {
     const shared = modules.exercises?.shared;
     const pageFrame = options?.transport === "iframe";
-    if (!shared && !pageFrame) return;
     const sessionKey = "giscus-session";
     const page = new URL(location.href);
-    const problemReturn = shared && page.searchParams.get("tex-site-solution");
-    const returnedSession = (pageFrame || problemReturn) && page.searchParams.get("giscus");
+    const problemReturn = page.searchParams.get("tex-site-solution");
+    if (!shared && !pageFrame && !problemReturn) return;
+    const returnedSession = (pageFrame || problemReturn || !options) && page.searchParams.get("giscus");
     let session = returnedSession || "";
     try {
       if (returnedSession) localStorage.setItem(sessionKey, JSON.stringify(returnedSession));
@@ -80,9 +80,12 @@
     }
     page.searchParams.delete("giscus");
     page.hash = "";
+    if (problemReturn) page.searchParams.delete("tex-site-solution");
     if (returnedSession) {
-      if (problemReturn) page.searchParams.delete("tex-site-solution");
-      else history.replaceState(history.state, "", page);
+      // Clean even if the problem moved or the exercises script failed.
+      const clean = new URL(page);
+      if (problemReturn) clean.hash = problemReturn;
+      history.replaceState(history.state, "", clean);
     }
 
     const frames = new Map();
@@ -91,6 +94,7 @@
       const frame = [...frames.keys()].find(item => event.source === item.contentWindow);
       if (!frame) return;
       const message = event.data?.giscus;
+      if (message) frames.get(frame).ready?.();
       const height = Number(message?.resizeHeight);
       if (height > 0 && Number.isFinite(height)) frame.style.height = `${height}px`;
       if (session && (message?.signOut ||
@@ -98,7 +102,7 @@
         session = "";
         try { localStorage.removeItem(sessionKey); } catch {}
         // Other open discussions must not keep posting as the signed-out user.
-        for (const reload of frames.values()) reload();
+        for (const {load} of frames.values()) load();
       }
     });
 
@@ -126,7 +130,7 @@
         if (emitMetadata === "1") params.set("emitMetadata", emitMetadata);
         frame.src = `${origin}/${lang}/widget?${params}`;
       }
-      frames.set(frame, load);
+      frames.set(frame, {load});
       load();
       return frame;
     }
@@ -136,14 +140,22 @@
     if (shared) {
       document.addEventListener("tex-site:solution-thread", event => {
         const {term, heading, label} = event.detail;
-        if (returnedSession && problemReturn === label) {
-          const clean = new URL(page);
-          clean.hash = label;
-          history.replaceState(history.state, "", clean);
-        }
         const {theme, lang} = modules.comments ?? {};
         const settings = {...shared, theme, lang, strict: "1", inputPosition: "top"};
-        event.target.append(discussionFrame(settings, term, `Shared solutions for ${heading}`, label));
+        const frame = discussionFrame(settings, term, `Shared solutions for ${heading}`, label);
+        // A blocked cross-origin iframe can fire load even when it is blank.
+        const notice = document.createElement("p");
+        notice.setAttribute("role", "status");
+        const timer = setTimeout(() => {
+          notice.textContent = "No response from giscus.app.  Check your connection or content blocker.";
+        }, 15000);
+        const state = frames.get(frame);
+        state.ready = () => {
+          clearTimeout(timer);
+          notice.remove();
+          delete state.ready;
+        };
+        event.target.append(notice, frame);
       });
     }
 
@@ -181,6 +193,9 @@
     document.body.append(discussion);
   }
 
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init, {once: true});
-  else init();
+  // Let both deferred scripts read the return label before cleaning the URL.
+  // A dynamic import from exercises.js can arrive after DOMContentLoaded.
+  if (document.readyState === "loading" || document.currentScript?.defer) {
+    document.addEventListener("DOMContentLoaded", init, {once: true});
+  } else init();
 })();
