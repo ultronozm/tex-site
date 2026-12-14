@@ -249,6 +249,33 @@ h1 > :is(.progress-count, .reading-toggle, .reading-position) {
     vertical-align: 0.12em;
 }
 
+.solution-sharing {
+    margin-block-start: 0.4em;
+    font-style: normal;
+}
+
+.solution-sharing button:disabled {
+    cursor: default;
+    text-decoration: none;
+}
+
+.shared-solutions summary {
+    width: fit-content;
+    cursor: pointer;
+    font-size: 0.9em;
+    padding-block: 0.3em;
+}
+
+.shared-solutions p {
+    margin-block: 0.25em 0.75em;
+}
+
+.shared-solutions iframe {
+    display: block;
+    width: 100%;
+    border: 0;
+}
+
 .solution-editor {
     padding-block: 0.45em 0.15em;
 }

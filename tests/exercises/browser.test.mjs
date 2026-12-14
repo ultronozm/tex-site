@@ -32,7 +32,7 @@ const sheetPath = new URL("sheet.html", root).pathname;
 const cardKey = keyFor("reading-card", sheetPath);
 const positionKey = keyFor("reading-position", sheetPath);
 const isProgressKey = key => key === requireKey || key === backupKey ||
-  ["done:", "solution:", "statement:", "feedback:", "sync-timestamp:"].some(family => key.startsWith(namespace + family));
+  ["done:", "solution:", "statement:", "feedback:", "shared:", "sync-timestamp:"].some(family => key.startsWith(namespace + family));
 const snapshot = {title: "Test workbook", number: "1", tag: ids[0][0], statement: "An earlier statement."};
 const overflow = {...snapshot, number: "2", tag: ids[1][0], statement: "é".repeat(2048), overflowHash: 1798862790};
 const feedback = {text: "An older review.", hash: "0".repeat(64), model: "test-model", date: "2026-11-27T00:00:00.000Z"};
@@ -402,6 +402,7 @@ test("a built chapter split preserves saved progress through aliases, sync, and 
     const retiredOld = `${oldTag}\told\t${label}\tretired -> ${newTag}\n`;
     await write("tags.tsv", retiredOld + retiredEarlier + `${newTag}\tmoved\t${label}\n`);
     config.modules.exercises.aliases = "moves.tsv";
+    config.modules.exercises.shared = shared;
     await write("config.json", JSON.stringify(config));
     const firstSplit = `# A chapter split\n${newId}\t${oldTag}\t${oldId}`;
     await write("moves.tsv", firstSplit + "\n");
@@ -413,6 +414,9 @@ test("a built chapter split preserves saved progress through aliases, sync, and 
     await reader.go(root + "moved.html", ".feedback-menu");
     await until(async () => (await writeCalls(reader)).some(([, key]) => key === syncedKey), "Passive sync did not finish");
     assert.deepEqual(await progressIds(reader), expected);
+    await reader.click(thread(0) + " summary");
+    const widget = new URL(await until(() => frameSrc(reader, 0), "No discussion on the built sheet"));
+    assert.equal(widget.searchParams.get("term"), "grh-workbook/moved/pr:one");
     assert.equal(await reader.evaluate(`document.querySelector(${JSON.stringify(mark(0))}).getAttribute("aria-pressed")`), "true");
     await reader.click(edit(0));
     const editorValue = browser => browser.evaluate(`document.querySelector(${JSON.stringify(textarea(0))}).value`);
@@ -675,6 +679,7 @@ test("the default client uses only local state and restores a deliberate reading
   const browser = await openBrowser(t, web);
   await browser.go(root + "sheet.html", mark(0));
   assert.deepEqual(await capture(browser), {[local + "last-visit"]: JSON.stringify({path: sheetPath})});
+  assert.equal(await browser.evaluate("document.querySelector('.shared-solutions, .solution-sharing')"), null);
   await browser.clickTrusted(".problem-hint-link");
   await until(() => browser.text(".problem-hint-body"), "Hint did not open");
   await browser.clickTrusted(".reading-toggle");
@@ -950,5 +955,143 @@ test("Dismiss records the current statement and hides the change notice", {timeo
   await browser.go(root + "sheet.html", mark(0));
   await browser.button("View solution");
   assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(notice)})?.hidden ?? true`), true);
+  assert.deepEqual(browser.errors, []);
+});
+
+const shared = {repo: "owner/workbook", repoId: "repo-id", category: "Solutions", categoryId: "solutions-id"};
+const thread = i => problem(i) + " .shared-solutions";
+const share = i => problem(i) + " .solution-sharing > button";
+const shareChange = i => problem(i) + " .solution-share-change:not([hidden])";
+const frameSrc = (browser, i) => browser.evaluate(`document.querySelector(${JSON.stringify(thread(i))})?.querySelector("iframe")?.src`);
+
+test("shared solutions stay closed until opened, including in reading cards", async t => {
+  const web = site({sync: false, feedback: false, options: {shared}});
+  const browser = await openBrowser(t, web);
+  await browser.go(root + "sheet.html", thread(0));
+  assert.equal(await browser.evaluate("document.querySelectorAll('.shared-solutions:not([open])').length"), 4);
+  assert.equal(await browser.evaluate("document.querySelector('iframe')"), null);
+  assert.ok(!web.requests.some(([url]) => url.includes("giscus") || url.endsWith("/comments.js")));
+  assert.equal(await browser.text(thread(0) + " summary"), "Shared solutions");
+  assert.equal(await browser.evaluate("document.querySelector('.solution-sharing button').disabled"), true);
+  assert.match(await browser.text(".solution-sharing"), /Write a solution first/);
+  await browser.clickTrusted(".reading-toggle");
+  await browser.evaluate("document.querySelector('.shared-solutions summary').focus()");
+  await browser.press(" ");
+  const url = new URL(await until(() => frameSrc(browser, 0), "No problem frame"));
+  assert.equal(url.origin + url.pathname, "https://giscus.app/en/widget");
+  for (const [key, value] of Object.entries({...shared, term: "grh-workbook/sheet/pr:one",
+    theme: "preferred_color_scheme", strict: "1", backLink: root + "sheet.html#pr:one"})) {
+    assert.equal(url.searchParams.get(key), value);
+  }
+  assert.equal(await browser.text(thread(0) + " p"),
+    "Solutions shared by readers.  Different approaches are welcome: share yours even if others already have.");
+  assert.equal(await browser.evaluate("document.querySelectorAll('iframe').length"), 1);
+  assert.equal(await browser.accessibleName(thread(0) + " iframe"), "Shared solutions for Problem 1");
+  await browser.go(root + "sheet.html", ".reading-card");
+  assert.equal(await browser.evaluate("document.querySelector('.shared-solutions[open], iframe')"), null);
+  assert.deepEqual(browser.errors, []);
+});
+
+test("sharing copies the current solution, focuses its thread and tracks edits through sync", async t => {
+  const web = site({options: {shared: {...shared, termPrefix: "collection"}},
+    comments: {...shared, category: "General", categoryId: "other", transport: "iframe", theme: "dark"}});
+  const browser = await openBrowser(t, web);
+  const key = keyFor("shared", ids[1][0]);
+  await seed(browser, {[solution(1, 1)]: "Old solution", [feedbackKey(1)]: JSON.stringify(feedback)});
+  await browser.go(root + "sheet.html#pr:two", edit(1));
+  await browser.clickTrusted(".reading-toggle");
+  await browser.click(edit(1));
+  const text = "My proof.\n\n  \\(x = y\\)  ";
+  await browser.fill(textarea(1), text);
+  await browser.evaluate("navigator.clipboard.writeText = async text => { window.copied = text; }");
+  assert.match(await browser.text(problem(1) + " .solution-sharing"),
+    /Shared solutions are public, under your GitHub name, and licensed CC BY 4\.0\./);
+  await browser.clickTrusted(share(1));
+  const url = new URL(await until(() => frameSrc(browser, 1), "Sharing did not open the thread"));
+  assert.equal(url.searchParams.get("term"), "collection/sheet/pr:two");
+  assert.equal(url.searchParams.get("theme"), "dark");
+  assert.equal(url.searchParams.get("categoryId"), "solutions-id");
+  assert.equal(await browser.evaluate("document.activeElement === document.querySelector('.shared-solutions iframe')"), true);
+  assert.equal(await browser.evaluate("document.querySelector('.tex-site-discussion').open"), false);
+  assert.match(await browser.text(".solution-sharing:has(iframe) [role=status]"), /Paste.*post/);
+  const record = JSON.parse(await browser.stored(key));
+  assert.equal(record.date, new Date().toISOString().slice(0, 10));
+  assert.equal(typeof record.hash, "number");
+  assert.ok(Number(await browser.stored(stamp(key))) > 0);
+  assert.equal(await browser.evaluate("window.copied"),
+    `Test sheet · Problem 2 (pr:two) · ${record.date}\n\n${text}\n\nShared under CC BY 4.0.`);
+  assert.ok(!url.href.includes("proof"));
+  assert.equal(await browser.text(shareChange(1)), undefined);
+  const changed = `Changed since you shared it on ${record.date}: share the new version as a new post, or edit your post on GitHub.`;
+  await browser.fill(textarea(1), text + "More");
+  assert.equal(await browser.text(shareChange(1)), changed);
+  assert.equal(await browser.text(".solution-sharing:has(iframe) [role=status]"), "");
+  await browser.fill(textarea(1), text);
+  assert.equal(await browser.text(shareChange(1)), undefined);
+  await browser.fill(textarea(1), "A new proof.");
+  await browser.go(root + "index.html", syncPanel);
+  assert.deepEqual((await exported(browser)).shared, {[ids[1][0]]: record});
+  await browser.click("[data-sync-create]");
+  const code = await until(() => browser.stored(codeKey), "Could not create a sync code");
+  const reader = await openBrowser(t, web);
+  await reader.go(root + "index.html", syncPanel);
+  await reader.fill("#workbook-sync-code", code);
+  await reader.click('[name="submitCode"]');
+  await until(() => reader.stored(codeKey), "Could not join sync");
+  assert.deepEqual(JSON.parse(await reader.stored(key)), record);
+  await reader.go(root + "sheet.html", thread(1));
+  assert.equal(await reader.text(shareChange(1)), changed);
+  assert.equal(await reader.evaluate("document.querySelector('iframe')"), null);
+
+  const callback = new URL(url.searchParams.get("origin"));
+  callback.searchParams.set("giscus", "returned-token");
+  await reader.go(callback.href, thread(1) + " iframe");
+  assert.equal(new URL(await frameSrc(reader, 1)).searchParams.get("session"), "returned-token");
+  assert.equal(await reader.evaluate("location.href"), root + "sheet.html#pr:two");
+  assert.equal(await reader.evaluate("document.querySelectorAll('iframe').length"), 1);
+  await reader.click(".tex-site-discussion summary");
+  const pageSession = () => reader.evaluate(`(() => {
+    const frame = document.querySelector(".tex-site-discussion iframe");
+    return frame && new URL(frame.src).searchParams.get("session");
+  })()`);
+  assert.equal(await until(pageSession, "Page discussion did not reuse sign-in"), "returned-token");
+  await reader.evaluate(`window.dispatchEvent(new MessageEvent("message", {
+    origin: "https://giscus.app", source: document.querySelector(".shared-solutions iframe").contentWindow,
+    data: {giscus: {signOut: true}}
+  }))`);
+  assert.equal(await pageSession(), "");
+  assert.equal(new URL(await frameSrc(reader, 1)).searchParams.get("session"), "");
+  await reader.evaluate("navigator.clipboard.writeText = async text => { window.copied = text; }");
+  await reader.click(share(1));
+  assert.match(await reader.evaluate("window.copied"), /A new proof\./);
+  assert.equal(await reader.text(shareChange(1)), undefined);
+  assert.notEqual(JSON.parse(await reader.stored(key)).hash, record.hash);
+  assert.deepEqual([...browser.errors, ...reader.errors], []);
+});
+
+test("public solutions remain readable when storage is denied", async t => {
+  const browser = await openBrowser(t, site({feedback: false, sync: false, options: {shared}}));
+  await browser.init(`Object.defineProperty(window, "localStorage", {
+    get() { throw new DOMException("Denied", "SecurityError"); },
+  });`);
+  await browser.go(root + "sheet.html", thread(0));
+  assert.match(await browser.text(".solution-sharing"), /Enable browser storage/);
+  await browser.click(thread(0) + " summary");
+  await until(() => frameSrc(browser, 0), "Storage denial prevented reading");
+  assert.deepEqual(browser.errors, []);
+});
+
+test("failed clipboard access does not record a share or open a thread", async t => {
+  const browser = await openBrowser(t, site({feedback: false, sync: false, options: {shared}}));
+  await seed(browser, {[solution(0)]: "Private draft"});
+  await browser.go(root + "sheet.html", share(0));
+  await browser.evaluate(`{
+    navigator.clipboard.writeText = async () => { throw new Error("Denied"); };
+    document.execCommand = () => false;
+  }`);
+  await browser.click(share(0));
+  assert.match(await browser.text(".solution-sharing [role=status]"), /Could not copy/);
+  assert.equal(await browser.stored(keyFor("shared", ids[0][0])), null);
+  assert.equal(await browser.evaluate("document.querySelector('iframe')"), null);
   assert.deepEqual(browser.errors, []);
 });

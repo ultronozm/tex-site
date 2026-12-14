@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add optional `modules.exercises.shared` discussions for individual
+  problems.  Readers can copy a solution to post through giscus and see
+  when their local copy has changed since sharing.
+
 ## 1.8.1 (2026-12-14)
 
 - Keep `\cite[...]` pinpoints in the HTML.  Citeproc read suffixes such as

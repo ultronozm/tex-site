@@ -6,7 +6,11 @@
   const {id: siteId} = config.site;
   const siteTitle = config.site.title || siteId;
   const namespace = siteId + ":";
-  const isSheet = Boolean(document.querySelector('meta[name="tex-site:source"]'));
+  const source = document.querySelector('meta[name="tex-site:source"]');
+  const isSheet = Boolean(source);
+  const shared = isSheet && options.shared;
+  const query = shared && new URLSearchParams(location.search);
+  const returningProblem = query && query.get("giscus") && query.get("tex-site-solution");
   const environments = options.environments ?? ["problem", "exercise"];
   const reviewName = options.reviewName ?? "review problems";
   const problemSelector = "div:is(" + environments.map(kind => "." + CSS.escape(kind)).join(", ") + ")";
@@ -17,6 +21,7 @@
   const solutionPrefix = namespace + "solution:";
   const snapshotPrefix = namespace + "statement:";
   const feedbackPrefix = namespace + "feedback:";
+  const sharedPrefix = namespace + "shared:";
   let refreshFeedback;
   const requireSolutionKey = namespace + "require-solution";
   const endpoint = options.sync?.endpoint;
@@ -27,12 +32,21 @@
   try {
     storage = window.localStorage;
   } catch {
+    // Public threads remain readable even when the editor cannot store progress.
+    if (shared) {
+      for (const problem of document.querySelectorAll(`${problemSelector}[data-progress-ids]`)) {
+        const area = make("div", "problem-solution");
+        problem.append(area);
+        const refresh = addSharedSolutions(area, problem, [], problem.id, () => "");
+        refresh();
+      }
+    }
     return;
   }
 
   function isProgressKey(key) {
     return key === requireSolutionKey || key.startsWith(prefix) || key.startsWith(solutionPrefix) ||
-      key.startsWith(snapshotPrefix) || key.startsWith(feedbackPrefix);
+      key.startsWith(snapshotPrefix) || key.startsWith(feedbackPrefix) || key.startsWith(sharedPrefix);
   }
 
   function writeProgress(key, value) {
@@ -130,36 +144,49 @@
       typeof record.date === "string" && Number.isFinite(Date.parse(record.date));
   }
 
-  function readFeedback(ids) {
+  function validShare(record) {
+    return record && typeof record.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(record.date) &&
+      record.hash === (record.hash >>> 0);
+  }
+
+  function readRecord(ids, prefix, valid) {
     for (const id of ids) {
       try {
-        const record = JSON.parse(storage.getItem(feedbackPrefix + id));
-        if (validFeedback(record)) return record;
+        const record = JSON.parse(storage.getItem(prefix + id));
+        if (valid(record)) return record;
       } catch {
-        // An invalid record does not hide feedback under an older ID.
+        // An invalid record does not hide a record under an older ID.
       }
     }
     return null;
   }
 
-  function saveFeedback([id, ...aliases], {text, hash, model, date}) {
-    writeProgress(feedbackPrefix + id, JSON.stringify({text, hash, model, date}));
+  function readFeedback(ids) {
+    return readRecord(ids, feedbackPrefix, validFeedback);
+  }
+
+  function saveFeedback(ids, {text, hash, model, date}) {
+    saveRecord(ids, feedbackPrefix, {text, hash, model, date});
+  }
+
+  function saveRecord([id, ...aliases], prefix, record) {
+    writeProgress(prefix + id, JSON.stringify(record));
     for (const alias of aliases) {
-      const key = feedbackPrefix + alias;
+      const key = prefix + alias;
       if (storage.getItem(key) !== null) writeProgress(key, null);
     }
   }
 
-  function readAllFeedback() {
-    const feedback = new Map();
+  function readRecords(prefix, valid) {
+    const records = new Map();
     for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i);
-      if (!key?.startsWith(feedbackPrefix)) continue;
-      const id = key.slice(feedbackPrefix.length);
-      const record = readFeedback([id]);
-      if (record) feedback.set(id, record);
+      if (!key?.startsWith(prefix)) continue;
+      const id = key.slice(prefix.length);
+      const record = readRecord([id], prefix, valid);
+      if (record) records.set(id, record);
     }
-    return feedback;
+    return records;
   }
 
   function make(tag, className, text = "") {
@@ -412,14 +439,22 @@
   async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
+      return true;
     } catch {
       const area = make("textarea", "", text);
       area.style.position = "fixed";
       area.style.opacity = "0";
       document.body.append(area);
-      area.select();
-      document.execCommand("copy");
-      area.remove();
+      const previous = document.activeElement;
+      try {
+        area.select();
+        return document.execCommand("copy");
+      } catch {
+        return false;
+      } finally {
+        area.remove();
+        previous?.focus({preventScroll: true});
+      }
     }
   }
 
@@ -568,8 +603,7 @@
     copy.append(glyph("M2.5 2.5h5l6 6-5 5-6-6z", "M5.2 5.2h.01"));
     let timer;
     copy.addEventListener("click", async () => {
-      await copyText(ref);
-      note.textContent = `Copied ${ref}`;
+      note.textContent = await copyText(ref) ? `Copied ${ref}` : "Could not copy the reference.";
       tools.classList.add("item-tools-active");
       clearTimeout(timer);
       timer = setTimeout(() => {
@@ -582,6 +616,91 @@
     tools.append(copy);
     item.classList.add("has-item-tools");
     item.append(tools);
+  }
+
+  function addSharedSolutions(area, problem, ids, heading, currentSolution) {
+    const label = problem.id;
+    const stem = source.content.replace(/\.tex$/, "");
+    const term = `${shared.termPrefix ?? siteId}/${stem}/${label}`;
+    const group = make("div", "solution-sharing");
+    const button = solutionLink("Share my solution");
+    const license = make("span", "solution-note",
+      "Shared solutions are public, under your GitHub name, and licensed CC BY 4.0.");
+    const empty = make("span", "solution-note", storage
+      ? "Write a solution first to share it." : "Enable browser storage to write and share a solution.");
+    license.id = "share-license-" + label;
+    empty.id = "share-empty-" + label;
+    const change = make("div", "solution-note solution-share-change");
+    const thread = make("details", "shared-solutions");
+    const status = make("div", "solution-status");
+    status.setAttribute("role", "status");
+    thread.append(make("summary", "", "Shared solutions"),
+      make("p", "solution-note",
+        "Solutions shared by readers.  Different approaches are welcome: share yours even if others already have."));
+    group.append(button, " ", empty, " ", license, change, status, thread);
+    area.append(group);
+
+    async function loadThread() {
+      try {
+        // With page comments enabled the deferred comments script is already present.
+        if (!config.modules.comments) await import("../comments/comments.js");
+        if (!thread.querySelector("iframe")) {
+          thread.dispatchEvent(new CustomEvent("tex-site:solution-thread", {
+            bubbles: true, detail: {term, heading, label},
+          }));
+        }
+        const frame = thread.querySelector("iframe");
+        if (frame) return frame;
+      } catch {
+        // The local comments script may be unavailable offline.
+      }
+      status.textContent = "Could not load shared solutions.  Close and reopen to try again.";
+    }
+    thread.addEventListener("toggle", () => {
+      if (thread.open) loadThread();
+    });
+    if (returningProblem === label) {
+      // Wait for the other deferred scripts, regardless of module order.
+      document.addEventListener("DOMContentLoaded", () => { thread.open = true; }, {once: true});
+    }
+
+    let previous;
+    function refresh() {
+      const text = currentSolution();
+      if (text !== previous) status.textContent = "";
+      previous = text;
+      button.disabled = !text.trim();
+      empty.hidden = !button.disabled;
+      button.setAttribute("aria-describedby", button.disabled ? `${empty.id} ${license.id}` : license.id);
+      const record = readRecord(ids, sharedPrefix, validShare);
+      change.hidden = !record || statementHash(text) === record.hash;
+      change.textContent = change.hidden ? "" :
+        `Changed since you shared it on ${record.date}: share the new version as a new post, or edit your post on GitHub.`;
+    }
+
+    button.addEventListener("click", async () => {
+      const text = currentSolution();
+      if (!text.trim()) return;
+      const title = document.querySelector("h1.title");
+      const sheet = (title ? sourceText(title) : document.title).replace(/\s+/g, " ").trim();
+      const date = new Date().toISOString().slice(0, 10);
+      const header = `${sheet} · ${heading} (${label}) · ${date}`;
+      if (!await copyText(`${header}\n\n${text}\n\nShared under CC BY 4.0.`)) {
+        status.textContent = "Could not copy your solution.  Allow clipboard access and try again.";
+        return;
+      }
+      status.textContent = "Copied.  Paste your solution in the discussion and post it.";
+      try {
+        saveRecord(ids, sharedPrefix, {date, hash: statementHash(text)});
+        refresh();
+      } catch {
+        status.textContent += "  Could not save the sharing date in this browser.";
+      }
+      thread.open = true;
+      const frame = await loadThread();
+      if (thread.open) frame?.focus();
+    });
+    return refresh;
   }
 
   const solutionEditors = [];
@@ -627,6 +746,8 @@
     let editor, input, note, preview, timer, revision = 0, viewRevision = 0;
     let saved = "";
     let dirty = false;
+    const refreshShare = shared ? addSharedSolutions(area, problem, ids, label,
+      () => editor && !editor.hidden ? input.value : saved) : null;
     const change = make("div", "solution-statement-change");
     change.hidden = true;
     const earlier = make("details", "");
@@ -736,6 +857,7 @@
         dirty = true;
         status.textContent = "Could not save in this browser.";
       }
+      refreshShare?.();
     }
 
     function close() {
@@ -767,7 +889,8 @@
         input.placeholder = "Markdown and TeX";
         preview = make("div", "solution-preview mathjax_ignore");
         editor.append(note, input, preview);
-        area.append(editor);
+        if (shared) viewer.after(editor);
+        else area.append(editor);
         input.addEventListener("input", () => {
           grow();
           save();
@@ -801,6 +924,7 @@
     toggle.addEventListener("click", () => open());
     view.addEventListener("click", () => (viewer.hidden ? showViewer() : hideViewer()));
     refreshLink();
+    refreshShare?.();
     solutionEditors.push(() => {
       const previous = saved;
       refreshLink();
@@ -816,6 +940,7 @@
         updatePreview();
       }
       if (editor && !editor.hidden) updateStatementNotice(preview);
+      refreshShare?.();
     });
     feedbackProblems.push({
       problem, ids, area, viewer,
@@ -1147,8 +1272,10 @@
       };
       const snapshots = solutions.map(([id]) => [id, readSnapshot(id)]).filter(([, record]) => record);
       if (snapshots.length) backup.snapshots = Object.fromEntries(snapshots);
-      const feedback = readAllFeedback();
+      const feedback = readRecords(feedbackPrefix, validFeedback);
       if (feedback.size) backup.feedback = Object.fromEntries(feedback);
+      const shares = readRecords(sharedPrefix, validShare);
+      if (shares.size) backup.shared = Object.fromEntries(shares);
       try {
         const replaced = JSON.parse(storage.getItem(syncBackupKey));
         if (Array.isArray(replaced) && replaced.length) backup.replacedEntries = replaced;
@@ -1217,6 +1344,7 @@
           if (!window.confirm("Delete this saved solution and its statement snapshot and feedback?")) return;
           saveSolution([id], "");
           if (storage.getItem(feedbackPrefix + id) !== null) writeProgress(feedbackPrefix + id, null);
+          if (storage.getItem(sharedPrefix + id) !== null) writeProgress(sharedPrefix + id, null);
           renderOrphans();
           (orphans.hidden ? panel.querySelector("summary") : orphanSummary).focus();
         });
@@ -1262,20 +1390,13 @@
       let backup;
       try {
         backup = JSON.parse(await selected.text());
-        const solutions = backup?.solutions;
-        const snapshots = backup?.snapshots;
-        const feedback = backup?.feedback;
+        const validMap = (map, valid) => map === undefined || (map && typeof map === "object" &&
+          !Array.isArray(map) && Object.entries(map).every(([id, value]) => id && valid(value)));
         if (backup?.version !== 1 || !Array.isArray(backup.done) ||
             !backup.done.every(id => typeof id === "string" && id.length > 0) ||
-            (solutions !== undefined && (!solutions || typeof solutions !== "object" ||
-              Array.isArray(solutions) || !Object.entries(solutions).every(([id, text]) =>
-                id && typeof text === "string" && text.trim()))) ||
-            (snapshots !== undefined && (!snapshots || typeof snapshots !== "object" ||
-              Array.isArray(snapshots) || !Object.entries(snapshots).every(([id, snapshot]) =>
-                id && validSnapshot(snapshot)))) ||
-            (feedback !== undefined && (!feedback || typeof feedback !== "object" ||
-              Array.isArray(feedback) || !Object.entries(feedback).every(([id, record]) =>
-                id && validFeedback(record))))) {
+            !validMap(backup.solutions, text => typeof text === "string" && text.trim()) ||
+            !validMap(backup.snapshots, validSnapshot) || !validMap(backup.feedback, validFeedback) ||
+            !validMap(backup.shared, validShare)) {
           throw new Error("Invalid progress backup");
         }
       } catch {
@@ -1293,14 +1414,19 @@
         for (const [id, text] of solutions) {
           if (!knownIds.has(id)) saveSolution([id], text, snapshots.get(id));
         }
-        const feedback = new Map(Object.entries(backup.feedback ?? {}));
-        for (const {ids} of destinations) {
-          const id = ids.find(id => feedback.has(id));
-          if (id) saveFeedback(ids, feedback.get(id));
+        function restoreRecords(map, save) {
+          if (!map) return;
+          const records = new Map(Object.entries(map));
+          for (const {ids} of destinations) {
+            const id = ids.find(id => records.has(id));
+            if (id) save(ids, records.get(id));
+          }
+          for (const [id, record] of records) {
+            if (!knownIds.has(id)) save([id], record);
+          }
         }
-        for (const [id, record] of feedback) {
-          if (!knownIds.has(id)) saveFeedback([id], record);
-        }
+        restoreRecords(backup.feedback, saveFeedback);
+        restoreRecords(backup.shared, (ids, {date, hash}) => saveRecord(ids, sharedPrefix, {date, hash}));
         let imported = "Progress imported.";
         if (Array.isArray(backup.replacedEntries) && backup.replacedEntries.length) {
           try {
@@ -1320,12 +1446,16 @@
     panel.querySelector("[data-clear]").addEventListener("click", () => {
       if (!window.confirm(`Clear all saved progress for ${siteTitle}?`)) return;
       const solutions = readSolutions();
-      const feedback = readAllFeedback();
-      const clearSolutions = (solutions.size || feedback.size) && window.confirm("Also clear all saved solutions and feedback?");
+      const feedback = readRecords(feedbackPrefix, validFeedback);
+      const shares = readRecords(sharedPrefix, validShare);
+      const clearSolutions = (solutions.size || feedback.size || shares.size) && window.confirm(shares.size
+        ? "Also clear all saved solutions, feedback and sharing dates?  Public posts will remain on GitHub."
+        : "Also clear all saved solutions and feedback?");
       readDone().forEach(id => writeProgress(prefix + id, null));
       if (clearSolutions) {
         for (const id of solutions.keys()) saveSolution([id], "");
         for (const id of feedback.keys()) writeProgress(feedbackPrefix + id, null);
+        for (const id of shares.keys()) writeProgress(sharedPrefix + id, null);
       }
       status.textContent = clearSolutions ? "Progress and solutions cleared." : "Progress cleared.";
       render();
@@ -1336,7 +1466,7 @@
     if (event.storageArea !== storage) return;
     const solutionChanged = !event.key || event.key.startsWith(solutionPrefix) || event.key.startsWith(snapshotPrefix);
     if (solutionChanged || event.key.startsWith(prefix)) render();
-    if (solutionChanged) solutionEditors.forEach(update => update());
+    if (solutionChanged || event.key.startsWith(sharedPrefix)) solutionEditors.forEach(update => update());
     refreshFeedback?.();
   });
   window.addEventListener("pageshow", render);
@@ -1361,7 +1491,7 @@
     import("./sync.js").then(({startSync}) => {
       scheduleSync = startSync({
         namespace, endpoint, storage, isProgressKey, stampPrefix, backupKey: syncBackupKey,
-        optionalPrefixes: {feedback: feedbackPrefix, snapshots: snapshotPrefix}, panel,
+        optionalPrefixes: {feedback: feedbackPrefix, snapshots: snapshotPrefix, shared: sharedPrefix}, panel,
         refresh() {
           render();
           updateSetting();
@@ -1480,11 +1610,13 @@
     if (restoreFocus) counter.focus({preventScroll: true});
   }
 
+  // Restoring a saved card must never reveal solutions or contact giscus.
+  const savedDetails = "details:not(.shared-solutions)";
   function snapshot() {
     const {key, slide} = cards[current];
     return {
       id: entryId, key, top: slide.scrollTop, back: returnLabel,
-      open: [...slide.querySelectorAll("details")].map(details => details.open),
+      open: [...slide.querySelectorAll(savedDetails)].map(details => details.open),
     };
   }
 
@@ -1643,12 +1775,12 @@
       entryId = state.id;
       show(index);
       const {slide} = cards[index];
-      slide.querySelectorAll("details").forEach((details, i) => { details.open = !!state.open[i]; });
+      slide.querySelectorAll(savedDetails).forEach((details, i) => { details.open = !!state.open[i]; });
       slide.scrollTop = state.top;
       return;
     }
     newEntry();
-    const target = revealHash && targetFor(location.hash);
+    const target = revealHash && (returningProblem ? document.getElementById(returningProblem) : targetFor(location.hash));
     const linked = target ? cardFor(target) : -1;
     const remembered = cards.findIndex(({key}) => key === savedCard);
     show(linked >= 0 ? linked : Math.max(0, remembered), linked >= 0 ? target : null);

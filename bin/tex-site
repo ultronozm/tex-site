@@ -584,9 +584,14 @@ def copy_assets(config, previous=None):
         source = INSTALL / "modules" / name
         if destination.is_dir():
             shutil.rmtree(destination)
-        if name not in enabled:
+        if name in enabled:
+            files = (*manifest.get("assets", []), *manifest.get("files", []))
+        elif name == "comments" and "shared" in enabled.get("exercises", {}):
+            # Per-problem discussions also work without page comments.
+            files = ("comments.js",)
+        else:
             continue
-        for file in (*manifest.get("assets", []), *manifest.get("files", [])):
+        for file in files:
             target = destination / file
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source / file, target)

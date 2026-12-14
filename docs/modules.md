@@ -44,6 +44,7 @@ recovery of solutions whose exercises no longer appear in the collection.
 | `indexPanel` | `true` | Generate **Your progress…** on the index, including backup, feedback settings, and sync controls as applicable.  Index links still show counts when the panel is disabled. |
 | `indexLinks` | `"all"` | Annotate every index link to an opted-in sheet.  Set `"chapters"` to show counts on chapter entries only, with the explicit link opt-in described below. |
 | `sync.endpoint` | Unset | URL of the site's independently deployed sync Worker. |
+| `shared` | Unset | Add a closed [Shared solutions](#shared-solutions) discussion to each labeled exercise. |
 | `feedback.providers` | `[]` | Enable feedback and copy-prompt controls using `"anthropic"`, `"openai"`, or both.  The first is the default for a new reader. |
 | `feedback.models` | `claude-sonnet-5-5`, `gpt-6.2-sol` | Override the default model ID for each enabled provider, using the provider name as the key.  Readers can choose their own model in the index settings. |
 | `feedback.preamble` | Uses `site.title` | Opening text for the prompt.  The site ID is used when the title is absent. |
@@ -111,6 +112,54 @@ mode.  The toolbar includes entries from additional LaTeX labels attached to
 anchors in the heading.  If any of those labels sets `afterDone`, the combined
 tool follows the same completion rule.
 
+### Shared solutions
+
+Enable Discussions in the workbook repository, install the giscus GitHub
+app and create an announcement category named **Solutions**.  Copy the
+repository and category IDs from giscus.  Add `shared` to the existing
+`modules.exercises` object, keeping the site's ID and document selection.
+
+```json
+{
+  "site": {"id": "my-exercises"},
+  "modules": {
+    "exercises": {
+      "documents": ["*"],
+      "shared": {
+        "repo": "owner/repository",
+        "repoId": "REPOSITORY_ID",
+        "category": "Solutions",
+        "categoryId": "SOLUTIONS_CATEGORY_ID"
+      }
+    }
+  }
+}
+```
+
+All four strings are required.  The optional `termPrefix` defaults to
+`site.id`.  The giscus **specific** mapping uses
+`TERM-PREFIX/SHEET-STEM/FIRST-LABEL`.  For example, the first label
+`\label{pr:one}` in a problem in `sheet.tex` gives
+`my-exercises/sheet/pr:one`.  Renumbering keeps the same thread.  Changing
+the prefix, filename or first label changes the thread, even if a progress
+alias preserves the local solution.
+
+Anyone can open **Shared solutions**, even before writing an answer.  Only
+opening a thread or choosing **Share my solution** loads its giscus iframe.
+Page [comments](#comments) are optional.  The frame uses their `theme` and
+`lang` settings when present, otherwise `preferred_color_scheme` and `en`.
+Allow `https://giscus.app` in `frame-src`.  The same sign-in and privacy
+considerations as for the comments iframe apply.  Readers sign in with
+GitHub to post a solution or reply to one.
+
+**Share my solution** copies the current solution with the sheet title,
+problem number, label, UTC date and CC BY 4.0 notice.  The reader pastes it
+into the thread and posts it publicly under their GitHub name.  The copy
+omits referee feedback.  Editing a local solution never changes a public
+post.  The browser records the date and a hash of the solution on a
+successful copy, even if the reader decides against posting.  A later edit
+shows a reminder to post a new version or edit the post on GitHub.
+
 ### Reader storage and backups
 
 **Never change `site.id` once readers have saved progress.**  Keep the origin,
@@ -122,8 +171,9 @@ completion for every ID in the array.
 
 Progress stays in the browser by default.  Under the `SITE-ID:` prefix,
 local storage holds marks, solutions, saved statement excerpts, feedback,
-the require-solution setting, and timestamps for edits and deletions.  A
-timestamp key is `SITE-ID:sync-timestamp:` followed by the full progress key.
+sharing dates and hashes, the require-solution setting, and timestamps for
+edits and deletions.  A timestamp key is `SITE-ID:sync-timestamp:` followed
+by the full progress key.
 Statement excerpts are capped at 4,096 UTF-8 bytes.  Longer statements also
 store a hash of the full statement.  The reading mode, last visit, and
 selected card stay on the device.  Session storage can restore the position
@@ -131,11 +181,12 @@ within a card on reload.  Opening a sheet records the last visit and restores
 the selected card.  When a reader has a sync code, sync starts automatically
 on page load.
 
-JSON backups contain marks, solutions, snapshots, feedback, and any local
-history of records replaced by sync.  Import adds marks and restores the
-first available solution and feedback per exercise, plus orphan records and
-replacement history.  The original workbook client exports replacement
-history and leaves its existing history in place during import.  Markdown
+JSON backups contain marks, solutions, snapshots, feedback, sharing dates
+and hashes, and any local history of records replaced by sync.  Import adds
+marks and restores the first available solution, feedback and sharing record
+per exercise, plus orphan records and replacement history.  The original
+workbook client exports replacement history and leaves its existing
+history in place during import.  Markdown
 and JSON exports contain readable solution text.  Scripts on the same
 origin can access browser storage.
 
@@ -199,9 +250,10 @@ a retired tag.
 
 With sync enabled and a reader connected, the browser sends encrypted
 snapshots to the site's own Worker.  Snapshots contain marks, solutions,
-statement excerpts, feedback, and the require-solution setting.  The sync
-code, reading position, provider keys, and history of replaced records stay
-on-device.  The Worker receives an opaque identifier, ciphertext, and HTTP
+statement excerpts, feedback, sharing dates and hashes, and the
+require-solution setting.  The sync code, reading position, provider keys,
+and history of replaced records stay on-device.  The Worker receives an
+opaque identifier, ciphertext, and HTTP
 request metadata.  Anyone with the six-word code can read or change the
 corresponding progress.
 

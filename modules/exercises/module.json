@@ -16,6 +16,13 @@
     "indexPanel": "boolean",
     "indexLinks": "string",
     "sync": {"endpoint": "string"},
+    "shared": {
+      "repo": "string",
+      "repoId": "string",
+      "category": "string",
+      "categoryId": "string",
+      "termPrefix": "string"
+    },
     "feedback": {
       "providers": "strings",
       "models": {"anthropic": "string", "openai": "string"},

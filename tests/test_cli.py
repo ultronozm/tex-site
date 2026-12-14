@@ -536,6 +536,32 @@ class RepositoryTest(unittest.TestCase):
         write("config.json", json.dumps(config))
         self.assertEqual(cli.read_config()[0], config)
 
+    def test_shared_solutions_validate_giscus_and_publish_the_frame_without_page_comments(self):
+        shared = {"repo": "owner/workbook", "repoId": "repo-id",
+                  "category": "Solutions", "categoryId": "category-id"}
+        exercises = {"documents": ["*"]}
+        config = {"site": {"id": "test"}, "modules": {"exercises": exercises}}
+        for value in (None, True, [], {}, {"repo": "owner/workbook"},
+                      {**shared, "repo": "bad path/name"}, {**shared, "repo": "workbook"},
+                      {**shared, "termPrefix": 1}, {**shared, "termPrefix": "  "},
+                      *({**shared, key: " "} for key in shared),
+                      *({k: v for k, v in shared.items() if k != key} for key in shared)):
+            with self.subTest(value=value):
+                exercises["shared"] = value
+                write("config.json", json.dumps(config))
+                with self.assertRaisesRegex(cli.ConfigError, r"modules\.exercises\.shared"):
+                    cli.read_config()
+        for value in (shared, {**shared, "termPrefix": "collection"}):
+            exercises["shared"] = value
+            write("config.json", json.dumps(config))
+            self.assertEqual(cli.read_config()[0], config)
+        cli.copy_assets(config)
+        comments = Path("tex-site/comments")
+        self.assertEqual([file.name for file in comments.iterdir()], ["comments.js"])
+        del exercises["shared"]
+        cli.copy_assets(config)
+        self.assertFalse(comments.exists())
+
     def test_exercise_alias_input_is_validated_and_invalidates_the_build(self):
         relative = "settings/moves.tsv"
         write(relative, " # A comment\n\nnew sheet.tex#ex:α\t2222\told.tex#ex:α\tolder.tex#ex:α\n")

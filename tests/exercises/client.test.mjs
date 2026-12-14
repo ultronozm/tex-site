@@ -16,7 +16,7 @@ const literalKeys = (sources, pattern) => [...new Set(sources.flatMap(
 test("all literal workbook storage key families keep their byte spelling", () => {
   const oldKeys = literalKeys([oldExercises, oldSync, oldFeedback, previews], /"grh-workbook:([^"]+)"/g);
   const suffixes = literalKeys([exercises, sync, feedback], /namespace \+ "([^"]+)"/g);
-  assert.deepEqual(suffixes.map(key => "grh-workbook:" + key), oldKeys.map(key => "grh-workbook:" + key));
+  assert.deepEqual(suffixes, [...oldKeys, "shared:"].sort());
   for (const source of [exercises, sync, feedback]) assert.doesNotMatch(source, /grh-workbook:/);
   assert.deepEqual(literalKeys([sync], /"(grh-sync-[^"]+)"/g), ["grh-sync-id:", "grh-sync-key"]);
 });
