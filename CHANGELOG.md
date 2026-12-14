@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0 (2026-12-14)
 
 - Add optional `modules.exercises.shared` discussions for individual
   problems.  **Shared solutions** sits beside the reader's solution controls
