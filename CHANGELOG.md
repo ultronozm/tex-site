@@ -3,10 +3,12 @@
 ## Unreleased
 
 - Add optional `modules.exercises.shared` discussions for individual
-  problems.  Readers can copy a solution to post through giscus and see
-  when their solution has changed since copying it.  The `shared:` storage
-  keys hold local copy dates and hashes.  The `tex-site-solution` query
-  parameter identifies the problem on return from GitHub sign-in.
+  problems.  **Shared solutions** sits beside the reader's solution controls
+  and toggles a giscus thread below them.  **Share my solution** copies a
+  post with a CC BY 4.0 notice.  A one-line reminder appears after a local
+  edit.  The `shared:` storage keys hold local copy dates and hashes.  The
+  `tex-site-solution` query parameter identifies the problem on return from
+  GitHub sign-in.
 
 ## 1.8.1 (2026-12-14)
 

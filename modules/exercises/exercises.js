@@ -686,38 +686,46 @@
 
   function addSharedSolutions(area, problem, ids, heading, currentSolution) {
     const label = problem.id;
-    const thread = make("details", "shared-solutions");
-    const summary = make("summary", "", "Shared solutions");
-    summary.setAttribute("aria-label", `Shared solutions for ${heading}`);
-    thread.append(summary);
-    area.append(thread);
+    const toggle = solutionLink("Shared solutions");
+    const thread = make("div", "shared-solutions");
+    thread.id = `shared-solutions-${label}`;
+    thread.hidden = true;
+    toggle.setAttribute("aria-label", `Shared solutions for ${heading}`);
+    toggle.setAttribute("aria-controls", thread.id);
+    toggle.setAttribute("aria-expanded", "false");
+    area.append(toggle, thread);
 
-    // Keep closed disclosures out of find-in-page.  On subsequent closes
-    // hide the contents in place so the frame keeps any unfinished post.
+    const contents = document.createDocumentFragment();
     let controls;
-    thread.addEventListener("toggle", () => {
-      if (!thread.open) {
-        if (controls) controls.group.hidden = true;
+    function setOpen(open) {
+      thread.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      if (!open) {
+        // Remove all text from find-in-page, but leave the iframe connected
+        // so an unfinished post survives closing and reopening the panel.
+        contents.append(...thread.querySelectorAll(":scope > :not(iframe)"));
         return;
       }
+      thread.prepend(contents);
       if (!controls) controls = sharingControls(thread, label, ids, heading, currentSolution);
-      else controls.refresh();
-      controls.group.hidden = false;
+      else controls.refresh(true);
       loadThread();
-    });
+    }
+    toggle.addEventListener("click", () => setOpen(thread.hidden));
     if (returningProblem === label) {
-      document.addEventListener("DOMContentLoaded", () => { thread.open = true; }, {once: true});
+      // Run after the comments module's document listener has initialized.
+      window.addEventListener("DOMContentLoaded", () => setOpen(true), {once: true});
     }
 
     async function loadThread() {
-      const {group, status} = controls;
+      const {status} = controls;
       try {
         if (!config.modules.comments) await import("../comments/comments.js");
-        if (!thread.open || group.querySelector("iframe")) return;
-        group.dispatchEvent(new CustomEvent("tex-site:solution-thread", {
+        if (thread.hidden || thread.querySelector("iframe")) return;
+        thread.dispatchEvent(new CustomEvent("tex-site:solution-thread", {
           bubbles: true, detail: {term: solutionTerm(problem, ids), heading, label},
         }));
-        if (group.querySelector("iframe")) return;
+        if (thread.querySelector("iframe")) return;
       } catch {
         // The local comments script may be unavailable offline.
       }
@@ -730,46 +738,28 @@
     const group = make("div", "solution-sharing");
     const button = solutionLink("Share my solution");
     button.setAttribute("aria-label", `Share my solution for ${heading}`);
-    const license = make("span", "solution-note",
-      "Shared solutions are public, under your GitHub name, and licensed CC BY 4.0.");
-    const math = make("div", "solution-note",
-      "Math is converted for GitHub; the workbook's own macros are not defined there.");
-    license.id = "share-license-" + label;
-    math.id = "share-math-" + label;
-    button.setAttribute("aria-describedby", `${license.id} ${math.id}`);
-    const change = make("div", "solution-note solution-share-change");
-    const notice = make("span", "");
-    const dismiss = solutionLink("Dismiss");
-    change.append(notice, " ", dismiss);
-    const status = make("div", "solution-status");
+    const status = make("span", "solution-status");
     status.setAttribute("role", "status");
-    group.append(
-      make("p", "solution-note",
-        "Solutions shared by readers.  Different approaches are welcome: share yours even if others already have."),
-      make("p", "solution-note", "Opening the thread loads giscus.app (GitHub Discussions)"),
-      button, " ", license, math, change, status);
+    const change = make("div", "solution-note solution-share-change", "Changed since you last shared it.");
+    const dismiss = solutionLink("Dismiss");
+    dismiss.setAttribute("aria-label", `Dismiss sharing reminder for ${heading}`);
+    change.append(" ", dismiss);
+    group.append(button, " ", status, change);
     thread.append(group);
 
     let previous, manual;
-    function refresh() {
+    function refresh(reopened = false) {
       const text = currentSolution();
-      if (text !== previous) {
+      if (reopened || text !== previous) {
         status.textContent = "";
         manual?.remove();
         manual = null;
       }
       previous = text;
-      const empty = !text.trim();
-      button.setAttribute("aria-disabled", String(empty));
-      const record = !empty && readRecord(ids, sharedPrefix, validShare);
+      const record = text.trim() && readRecord(ids, sharedPrefix, validShare);
       change.hidden = !record || statementHash(text) === record.hash;
-      notice.textContent = change.hidden ? "" :
-        `You copied a version for sharing on ${record.date} (local date); your solution has changed since.  Share the new version as a new post, or edit your post on GitHub.`;
     }
     refresh();
-    if (returningProblem === label) {
-      status.textContent = "Paste your copied solution in the discussion and post it.";
-    }
 
     dismiss.addEventListener("click", () => {
       try {
@@ -786,8 +776,7 @@
     button.addEventListener("click", async () => {
       const text = currentSolution();
       if (!text.trim()) {
-        status.textContent = storage ? "Write a solution first to share it."
-          : "Enable browser storage to write and share a solution.";
+        status.textContent = "Write a solution first.";
         return;
       }
       const title = document.querySelector("h1.title");
@@ -798,7 +787,7 @@
       const post = `${header}\n\n${githubMarkdown(text)}\n\nShared under CC BY 4.0.`;
       manual?.remove();
       if (!await copyText(post)) {
-        status.textContent = "Could not copy automatically.  Copy the selected text and paste it in the discussion.";
+        status.textContent = "Copy this text, paste it in the discussion below and post it.";
         manual = make("textarea", "solution-copy", post);
         manual.readOnly = true;
         manual.setAttribute("aria-label", `Copy this solution for ${heading}`);
@@ -807,16 +796,16 @@
         manual.select();
         return;
       }
-      status.textContent = "Copied.  Paste your solution in the discussion and post it.";
+      status.textContent = "Copied; paste it in the discussion below and post it.";
       try {
         saveRecord(ids, sharedPrefix, {date, hash: statementHash(text)});
         refresh();
       } catch {
-        status.textContent += "  Could not save the sharing date in this browser.";
+        // The post is still on the clipboard even if we cannot track edits.
       }
-      if (thread.open) group.querySelector("iframe")?.focus();
+      if (!thread.hidden) thread.querySelector("iframe")?.focus();
     });
-    return {group, status, refresh};
+    return {status, refresh};
   }
 
   const solutionEditors = [];
@@ -857,13 +846,14 @@
     const status = make("span", "solution-status");
     status.setAttribute("role", "status");
     actions.append(done, status);
-    area.append(view, toggle, actions, viewer);
+    area.append(view, toggle, actions);
     problem.append(area);
     let editor, input, note, preview, timer, revision = 0, viewRevision = 0;
     let saved = "";
     let dirty = false;
     const refreshShare = shared ? addSharedSolutions(area, problem, ids, label,
       () => editor && !editor.hidden ? input.value : saved) : null;
+    area.append(viewer);
     const change = make("div", "solution-statement-change");
     change.hidden = true;
     const earlier = make("details", "");
@@ -1726,13 +1716,11 @@
     if (restoreFocus) counter.focus({preventScroll: true});
   }
 
-  // Restoring a saved card must never reveal solutions or contact giscus.
-  const savedDetails = "details:not(.shared-solutions)";
   function snapshot() {
     const {key, slide} = cards[current];
     return {
       id: entryId, key, top: slide.scrollTop, back: returnLabel,
-      open: [...slide.querySelectorAll(savedDetails)].map(details => details.open),
+      open: [...slide.querySelectorAll("details")].map(details => details.open),
     };
   }
 
@@ -1891,7 +1879,7 @@
       entryId = state.id;
       show(index);
       const {slide} = cards[index];
-      slide.querySelectorAll(savedDetails).forEach((details, i) => { details.open = !!state.open[i]; });
+      slide.querySelectorAll("details").forEach((details, i) => { details.open = !!state.open[i]; });
       slide.scrollTop = state.top;
       return;
     }

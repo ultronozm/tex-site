@@ -254,18 +254,6 @@ h1 > :is(.progress-count, .reading-toggle, .reading-position) {
     font-style: normal;
 }
 
-.solution-sharing button[aria-disabled="true"] {
-    cursor: default;
-    text-decoration: none;
-}
-
-.shared-solutions summary {
-    width: fit-content;
-    cursor: pointer;
-    font-size: 0.9em;
-    padding-block: 0.3em;
-}
-
 .shared-solutions p {
     margin-block: 0.25em 0.75em;
 }

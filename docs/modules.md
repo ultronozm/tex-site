@@ -163,8 +163,16 @@ intact.  Choose whether to tag an exercise before publishing its thread.
 Adding a tag to a previously untagged problem without retaining its
 original identity would change the term.
 
-Anyone can open **Shared solutions**, even before writing an answer.
-Opening it loads an iframe from giscus.app.  Page [comments](#comments)
+In both full-page and one-at-a-time mode, **Shared solutions** sits in
+the same row as **Write solution** or **View solution**.  Press it to open
+the panel below the row, and press it again to close it.  The panel starts
+closed.  Printing omits the row and the panel.
+
+Anyone can read the thread.  A single button, **Share my solution**,
+appears above it.  The button stays enabled even without a local
+solution.  Pressing it then shows “Write a solution first.”
+
+Opening the thread loads an iframe from giscus.app.  Page [comments](#comments)
 are optional.  The frame uses their `theme` and `lang` settings when
 present, otherwise `preferred_color_scheme` and `en`.  Allow
 `https://giscus.app` in `frame-src`.  The same sign-in and privacy
@@ -174,19 +182,23 @@ support for atomic DOM moves warn before a reading mode switch reloads
 threads and discards unposted drafts.
 
 **Share my solution** copies the sheet title, problem number, label, local
-date, current solution and CC BY 4.0 notice.  The copy converts TeX math
-delimiters to GitHub Markdown, keeps dollar math and code, and replaces
+date and current solution, ending with “Shared under CC BY 4.0.”  The
+copy omits referee feedback.  It converts TeX math delimiters to GitHub
+Markdown, keeps dollar math and code, and replaces
 `\ref` and `\eqref` with the number on the sheet or the label in backticks.
-GitHub does not define the workbook's own macros.  If clipboard access
-fails, the reader can copy the selected text manually.  The reader pastes
-the text into the thread and posts it publicly under their GitHub name.
-The copy omits referee feedback.  Editing a local solution never changes
-a public post.
+GitHub does not define the workbook's own macros.
+
+A short message beside the button tells the reader to paste the text
+into the discussion and post it.  If clipboard access fails, the full
+post appears selected in a read-only text box for manual copying.
+Posts are public under the reader's GitHub name.  Editing a local
+solution never changes a public post.
 
 A successful clipboard copy saves the date and a hash of the original
 solution under `SITE-ID:shared:PROGRESS-ID`, even if the reader decides
-against posting.  A later edit shows a reminder inside the disclosure
-while the solution is nonempty.  **Dismiss** deletes the copy record.
+against posting.  A later edit shows “Changed since you last shared it.”
+inside the panel while the solution is nonempty.  **Dismiss** deletes
+the copy record.
 
 ### Reader storage and backups
 
