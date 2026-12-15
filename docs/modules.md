@@ -36,7 +36,7 @@ recovery of solutions whose exercises no longer appear in the collection.
 | --- | --- | --- |
 | `documents` | Required | Nonempty list of TeX basename globs.  Use `["*"]` for all sheets or `["sample.tex"]` for one sheet. |
 | `environments` | `["problem", "exercise"]` | TeX environments to track.  Give each exercise a stable LaTeX label. |
-| `importFrom` | `[]` | Other site IDs on this origin whose [reader data](#merging-reader-data) to import once. |
+| `importFrom` | `[]` | Other site IDs on this origin whose [reader data](#merging-reader-data) to merge when it changes. |
 | `progressPages` | `[]` | Case-sensitive Org basename globs for [progress pages](#progress-on-org-pages). |
 | `aliases` | Unset | Site-relative TSV file of old progress IDs to read for moved exercises. |
 | `reviewLabels` | `[]` | Case-sensitive globs for review exercise labels, such as `["pr:back-*"]`.  Review exercises are excluded from ordinary completion counts. |
@@ -122,11 +122,12 @@ put this line in `index.org`.  The index embeds destinations from
 #+HTML: <p data-exercises-continue="all" hidden></p>
 ```
 
-Use one placement per page.  Both forms choose the most recent saved mark,
-solution, feedback or sharing record by sync timestamp, including aliases
-and review problems.  Deleted records are skipped.  Without a dated edit
-they fall back to the last visit if it belongs to the selection, otherwise
-the paragraph stays hidden.  An index without a placement keeps the
+Use one placement per page.  Both forms compare the last visit within the
+selection with the latest saved mark, solution, feedback or sharing record
+by sync timestamp.  A newer edit takes precedence.  Aliases and review
+problems count, and deleted records are skipped.  Older visits without a
+timestamp still work when there is no dated edit.  With no matching visit
+or edit the paragraph stays hidden.  An index without a placement keeps the
 automatic last-visit link below the title when the progress panel is enabled.
 
 ### Links on numbered statements
@@ -280,12 +281,12 @@ Keep the receiving site's ID and add `"importFrom": ["old-workbook"]` to
 share the same scheme, host and port.  Preserve filenames, tags and progress
 IDs, including their order.  A preview on another origin has its own storage.
 
-On the first visit to a page running exercises, the browser copies these
-local storage records from each source in order, before rendering progress
-or starting sync.  It leaves all source keys intact.  With sync connected,
-the merged records participate in the next encrypted sync.  Explain this
-to readers before cutover.  Include the same option on any custom chart
-that starts the exercises client.
+On each page load, exercises checks for changes to the following local
+storage records.  The browser imports changed sources in order before
+rendering progress or starting sync.  Import leaves all source keys intact.
+With sync connected, the merged records participate in the next encrypted
+sync.  Explain this to readers before cutover.  Include the same option on
+any custom chart that starts the exercises client.
 
 | Key after the site ID and colon | Handling |
 | --- | --- |
@@ -294,7 +295,8 @@ that starts the exercises client.
 | `sync-timestamp:FULLKEY` | Rewrite both occurrences of the namespace.  A timestamp without a value records a deletion. |
 | `sync-backup:replaced` | Translate the full keys inside the history, validate entries and merge without duplicates. |
 | `reading-mode`, `last-visit`, `reading-card:PATH`, `reading-position:PATH` | Leave reading preferences, visits, selected cards and session positions on the original site. |
-| `sync-code`, `synced-at`, `sync-attempt`, `ai-settings:*` | Leave connection state, provider preferences and credentials alone.  Session caches and other keys stay untouched. |
+| `ai-settings:*` | Exclude provider selection, model preferences and API keys, including remembered keys. |
+| `sync-code`, `synced-at`, `sync-attempt`, `reference-page:*` | Exclude sync credentials, sync status and cached references.  No session storage or unlisted keys are imported. |
 
 For each full progress key, the later timestamp wins.  Missing timestamps
 count as zero.  As in sync, a deletion wins a tie, then the lexically larger
@@ -302,10 +304,27 @@ value wins.  A different displaced value from either site goes into local
 replacement history before active records change.  The usual limits apply
 (three versions per key and 1 MiB total).  Deletions have no text to archive.
 
-The browser sets `SITE-ID:imported:v1:SOURCE` after a successful merge.
-Clearing progress leaves this marker in place.  A failed import pauses
-sync on that page and reports the failure.  Free storage if needed and
-reload to retry.  Subsequent edits in old tabs do not trigger another copy.
+After a successful merge, `SITE-ID:imported:v1:SOURCE` stores a fingerprint
+of the source progress keys, values, timestamps and replacement history,
+plus a count of skipped records.  The next page load picks up edits from
+old tabs.  An unchanged source needs no merge or sync lock.  **Clear** leaves
+the marker and source data in place.
+
+An invalid timestamp or malformed value skips just that record.  An
+unreadable history counts as one skipped record.  The remaining data still
+imports and syncs.  **Your progress…** shows the count beside the source.
+If the browser blocks storage, exercises skips the import silently.  Both
+copies share the origin's storage quota.  If a write fails, the page warns
+the reader and pauses sync.  Free space and reload to retry.
+
+To remove an old copy, close old tabs, reload the receiving index and check
+the imported progress.  Export a backup first.  Skipped records and history
+beyond the limits above may exist only in the old copy.  Under **Your
+progress…**, choose **Remove data for old-workbook** and confirm.  This
+removes every `old-workbook:` key in local storage and this tab's session
+storage, including saved API keys.  It leaves the receiving site's data
+and remote backups intact.  The button appears only while source keys
+exist.  If old progress has changed, reload to import it before removal.
 
 Version 1 JSON exports use bare progress IDs.  The importer still accepts
 these files, translates full keys in `replacedEntries` from listed sites,

@@ -167,35 +167,112 @@ function backUpReplaced(storage, backupKey, replaced, imported = []) {
   storage.setItem(backupKey, `[${records.join(",")}]`);
 }
 
+function nonnegativeInteger(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
 
-function historyRecords(records, namespace, sources, isProgressKey) {
+function validValue(store, key, value) {
+  if (value === null) return true;
+  const family = key.slice(store.namespace.length).split(":", 1)[0];
+  if (family === "done" || family === "require-solution") return value === "1";
+  if (family === "solution") return Boolean(value.trim());
+  if (!["statement", "feedback", "shared"].includes(family)) return false;
+  try {
+    const record = JSON.parse(value);
+    if (!record || typeof record !== "object" || Array.isArray(record)) return false;
+    return store.validators?.[family]?.(record) ?? true;
+  } catch {
+    return false;
+  }
+}
+
+function historyRecords(records, store, sources) {
   const valid = [];
   for (const record of records) {
     if (typeof record?.key !== "string" || typeof record.value !== "string" ||
-        !Number.isFinite(record.timestamp) || !Number.isFinite(record.replacedAt)) continue;
+        !nonnegativeInteger(record.timestamp) || !nonnegativeInteger(record.replacedAt)) continue;
     const source = sources.find(prefix => record.key.startsWith(prefix));
     if (!source) continue;
-    const key = namespace + record.key.slice(source.length);
-    if (isProgressKey(key)) valid.push({...record, key});
+    const key = store.namespace + record.key.slice(source.length);
+    if (store.isProgressKey(key) && validValue(store, key, record.value)) {
+      const {timestamp, replacedAt, value} = record;
+      valid.push({key, timestamp, replacedAt, value});
+    }
   }
   return valid;
 }
 
-export function importReplaced({storage, backupKey, namespace, isProgressKey}, records, sources) {
-  const prefixes = [namespace, ...sources.map(id => id + ":")];
-  backUpReplaced(storage, backupKey, [], historyRecords(records, namespace, prefixes, isProgressKey));
+export function importReplaced(store, records, sources) {
+  const prefixes = [store.namespace, ...sources.map(id => id + ":")];
+  backUpReplaced(store.storage, store.backupKey, [], historyRecords(records, store, prefixes));
+}
+
+// Fingerprint exactly the snapshot we merge.  Storage order can change on
+// any write, and older clients can save an edit without updating its stamp.
+export function sourceState(store, id, markerKey) {
+  const {storage, namespace, stampPrefix, backupKey, isProgressKey} = store;
+  const source = id + ":";
+  const stamps = source + stampPrefix.slice(namespace.length);
+  const names = new Set();
+  for (let i = 0; i < storage.length; i++) {
+    const name = storage.key(i);
+    if (!name?.startsWith(source)) continue;
+    const original = name.startsWith(stamps) ? name.slice(stamps.length) : name;
+    if (original.startsWith(source) && isProgressKey(namespace + original.slice(source.length))) {
+      names.add(original);
+    }
+  }
+  const entries = new Map();
+  for (const name of [...names].sort()) {
+    entries.set(namespace + name.slice(source.length), [storage.getItem(stamps + name), storage.getItem(name)]);
+  }
+  const history = storage.getItem(source + backupKey.slice(namespace.length));
+  const text = JSON.stringify([[...entries], history]);
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+  const fingerprint = text.length + "-" + (hash >>> 0);
+  const marker = storage.getItem(markerKey(id));
+  let saved;
+  try {
+    saved = JSON.parse(marker);
+  } catch {
+    // An unreadable marker, like the old "1" marker, requires a fresh merge.
+  }
+  const matches = saved?.fingerprint === fingerprint && nonnegativeInteger(saved.skipped);
+  const current = matches || (!entries.size && history === null);
+  return {entries, history, fingerprint, current, skipped: matches ? saved.skipped : 0};
 }
 
 export function importSites(store, sources, markerKey) {
-  const {storage, namespace, backupKey, isProgressKey} = store;
-  const {snapshot, merge} = progressStore(store);
+  const {storage, namespace} = store;
+  const {merge} = progressStore(store);
+  let total = 0;
   for (const id of sources) {
     const source = id + ":";
-    const marker = markerKey(id);
-    if (source === namespace || storage.getItem(marker)) continue;
-    const records = JSON.parse(storage.getItem(source + backupKey.slice(namespace.length)) ?? "[]");
-    const history = historyRecords(records, namespace, [source], isProgressKey);
-    const incoming = snapshot(source);
+    if (source === namespace) continue;
+    const state = sourceState(store, id, markerKey);
+    if (state.current) continue;
+    let skipped = 0;
+    let records;
+    try {
+      records = JSON.parse(state.history ?? "[]");
+      if (!Array.isArray(records)) throw new Error();
+    } catch {
+      records = [];
+      skipped++;
+    }
+    const history = historyRecords(records, store, [source]);
+    skipped += records.length - history.length;
+    const incoming = new Map();
+    for (const [key, [raw, value]] of state.entries) {
+      const stamp = Number(raw);
+      if ((raw !== null && !/^\d+$/.test(raw)) || !nonnegativeInteger(stamp) ||
+          !validValue(store, key, value)) {
+        skipped++;
+        continue;
+      }
+      incoming.set(key, [stamp, value]);
+    }
     const merged = merge(incoming, history);
     for (const key of incoming.keys()) {
       const [stamp, value] = merged.get(key);
@@ -203,25 +280,21 @@ export function importSites(store, sources, markerKey) {
         throw new SyncError("could not verify imported progress");
       }
     }
-    storage.setItem(marker, "1");
+    const marker = markerKey(id);
+    storage.setItem(marker, JSON.stringify({fingerprint: state.fingerprint, skipped}));
+    total += skipped;
   }
+  return total;
 }
 
-function progressStore({storage, namespace, stampPrefix, backupKey, isProgressKey, refresh}) {
-  function snapshot(source = namespace) {
+function progressStore({storage, stampPrefix, backupKey, isProgressKey, refresh}) {
+  function snapshot() {
     const entries = new Map();
-    const stamps = source + stampPrefix.slice(namespace.length);
     for (let i = 0; i < storage.length; i++) {
       const name = storage.key(i);
-      const original = name?.startsWith(stamps) ? name.slice(stamps.length) : name;
-      if (!original?.startsWith(source)) continue;
-      const key = namespace + original.slice(source.length);
-      if (isProgressKey(key) && !entries.has(key)) {
-        const stamp = Number(storage.getItem(stamps + original));
-        if (source !== namespace && (!Number.isSafeInteger(stamp) || stamp < 0)) {
-          throw new SyncError("invalid progress timestamp");
-        }
-        entries.set(key, [stamp, storage.getItem(original)]);
+      const key = name?.startsWith(stampPrefix) ? name.slice(stampPrefix.length) : name;
+      if (key && isProgressKey(key) && !entries.has(key)) {
+        entries.set(key, [Number(storage.getItem(stampPrefix + key)), storage.getItem(key)]);
       }
     }
     return entries;

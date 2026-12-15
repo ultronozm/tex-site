@@ -4,13 +4,19 @@
 
 - Give chapter groups independent numbering with the Org property
   `LABEL_PREFIX`.  Labels such as `TEN 3` carry through to HTML and PDFs.
-- Merge same-origin exercise progress once per source with
-  `modules.exercises.importFrom`.  Preserve timestamps, deletions and
-  replacement history, including history in older JSON backups.
+- Merge same-origin exercise progress with `modules.exercises.importFrom`
+  and pick up later edits on the next page load.  Preserve timestamps,
+  deletions and replacement history, including history in older JSON backups.
+  Count and skip damaged records without blocking sync.  Skip import
+  silently when storage is blocked.
+- Let readers remove an old site's local copy after confirmation in
+  **Your progress…**.  Provider settings, API keys and sync codes are
+  excluded from import.
 - Route page comments and shared solutions by document with `overrides`
   so moved sheets can keep their original giscus threads.
 - Show counts on Org guides with `modules.exercises.progressPages` and
-  place **Continue** on a guide or a landing page.
+  place **Continue** on a guide or a landing page.  Respect visits after
+  the last edit and keep full catalogue titles in solution exports.
 
 ## 1.10.0 (2026-12-15)
 

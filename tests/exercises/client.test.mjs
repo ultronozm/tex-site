@@ -32,7 +32,7 @@ test("progress records are mutated only by the stamping writer and the sync merg
   }
   const writes = source => [...source.matchAll(/\b(setItem|removeItem)\(([^,\n)]+)/g)]
     .map(([, , key]) => key);
-  assert.deepEqual(writes(exercises.replace(writer, "")), ["key", "positionKey", "positionKey"]);
+  assert.deepEqual(writes(exercises.replace(writer, "")), ["sourceKey", "sourceKey", "key", "positionKey", "positionKey"]);
   assert.match(exercises, /localStorage\.setItem\(key, value\)/);
   assert.deepEqual(writes(sync.replace(merge, "")),
     ["backupKey", "marker", "attemptKey", "attemptKey", "syncedKey", "syncedKey", "codeKey", "codeKey", "syncedKey"]);
@@ -109,8 +109,8 @@ test("wire helpers keep normalization, encryption, groups, tombstones, and tie-b
   }
 });
 
-test("site import preserves both stores' edits, deletions and history before sync and accepts old JSON", async () => {
-  const values = new Map();
+async function importBrowser(initial = {}) {
+  const values = new Map(Object.entries(initial));
   const storage = {
     get length() { return values.size; },
     key: i => [...values.keys()][i],
@@ -118,6 +118,161 @@ test("site import preserves both stores' edits, deletions and history before syn
     setItem(key, value) { values.set(key, String(value)); },
     removeItem(key) { values.delete(key); },
   };
+  const api = await wire(sync);
+  const config = {site: {id: "new"}, modules: {exercises: {importFrom: ["old", "other"]}}};
+  const sandbox = {
+    TextEncoder, CSS: {escape: text => text}, api, window: {localStorage: storage},
+    document: {
+      body: {prepend(node) { sandbox.alert = node.textContent; }},
+      createElement: () => ({setAttribute() {}}),
+      addEventListener() {},
+      getElementById: () => ({textContent: JSON.stringify(config)}),
+      querySelector: () => null,
+    },
+  };
+  // Stop before constructing the UI, after running the real startup import.
+  const load = () => runInNewContext(exercises.replaceAll('import("./sync.js")', "api")
+    .replace("  function make(tag, className, text", "  globalThis.restore = importFile; return;\n$&"), sandbox);
+  return {values, storage, config, sandbox, load};
+}
+
+const marker = "new:imported:v1:old";
+
+test("the marker tracks edits, deletions and history, even below an unchanged maximum timestamp", async () => {
+  const {values, sandbox, load} = await importBrowser({
+    [marker]: "1", "old:solution:a": "Draft", "old:sync-timestamp:old:solution:a": "2",
+    "old:done:b": "1", "old:sync-timestamp:old:done:b": "100",
+  });
+  let locks = 0;
+  sandbox.navigator = {locks: {request(name, run) {
+    assert.equal(name, "new:sync-code");
+    locks++;
+    return run();
+  }}};
+  await load();
+  const first = values.get(marker);
+  assert.ok(JSON.parse(first).fingerprint);
+  values.set("old:ai-settings:key:test", "secret");
+  await load();
+  assert.equal(locks, 1);
+  assert.equal(values.get(marker), first);
+  values.set("old:solution:a", "Final");
+  values.set("old:sync-timestamp:old:solution:a", "3");
+  await load();
+  assert.equal(values.get("new:solution:a"), "Final");
+  assert.notEqual(values.get(marker), first);
+  values.delete("old:solution:a");
+  values.set("old:sync-timestamp:old:solution:a", "4");
+  await load();
+  assert.ok(!values.has("new:solution:a"));
+  assert.equal(values.get("new:sync-timestamp:new:solution:a"), "4");
+  values.set("old:sync-backup:replaced", JSON.stringify([
+    {key: "old:solution:a", timestamp: 1, replacedAt: 2, value: "First"},
+  ]));
+  await load();
+  assert.deepEqual(JSON.parse(values.get("new:sync-backup:replaced")).map(row => row.value),
+    ["Final", "Draft", "First"]);
+  const all = new Map(values);
+  await load();
+  assert.deepEqual(values, all);
+  assert.equal(locks, 4);
+});
+
+test("unstamped drafts reimport on a value change, and credentials never enter history", async () => {
+  const {values, load} = await importBrowser({
+    "old:solution:a": "Draft", "old:ai-settings:key:test": "secret", "old:sync-code": "secret",
+    "old:sync-timestamp:old:ai-settings:key:test": "1",
+    "old:sync-backup:replaced": JSON.stringify([
+      {key: "old:ai-settings:key:test", timestamp: 1, replacedAt: 2, value: "secret"},
+    ]),
+  });
+  await load();
+  values.set("old:solution:a", "Final");
+  await load();
+  assert.equal(values.get("new:solution:a"), "Final");
+  assert.equal(values.get("new:sync-timestamp:new:solution:a"), "0");
+  assert.deepEqual(JSON.parse(values.get("new:sync-backup:replaced")).map(row => row.value), ["Draft"]);
+  const receiving = [...values].filter(([key]) => key.startsWith("new:"));
+  assert.doesNotMatch(JSON.stringify(receiving), /secret|ai-settings|sync-code/);
+});
+
+test("bad stamps, JSON and history are counted per record and can be repaired later", async () => {
+  for (const history of ["{", "{}", "null", JSON.stringify([null, {
+    key: "old:solution:kept", timestamp: 1, replacedAt: 2, value: "Prior",
+  }])]) {
+    const initial = {
+      "old:sync-backup:replaced": history, "old:solution:good": "Good",
+      "old:done:x": "false", "old:solution:y": "  ",
+      "old:feedback:x": "{", "old:statement:y": "null", "old:shared:z": "{}",
+      "new:feedback:x": "Local", "old:sync-timestamp:old:done:kept": "-1", "new:done:kept": "1",
+    };
+    for (const stamp of ["NaN", "1.5", "9007199254740992", ""]) {
+      initial["old:solution:" + stamp] = "Bad stamp";
+      initial["old:sync-timestamp:old:solution:" + stamp] = stamp;
+    }
+    const {values, load, sandbox} = await importBrowser(initial);
+    await load();
+    assert.equal(sandbox.alert, undefined);
+    assert.equal(JSON.parse(values.get(marker)).skipped, 11);
+    assert.equal(values.get("new:solution:good"), "Good");
+    assert.equal(values.get("new:sync-timestamp:new:solution:good"), "0");
+    assert.equal(values.get("new:feedback:x"), "Local");
+    assert.ok(!values.has("new:done:x") && !values.has("new:solution:y"));
+    assert.ok(!values.has("new:statement:y") && !values.has("new:shared:z"));
+    assert.ok(![...values].some(([key, value]) => key.startsWith("new:") && value === "Bad stamp"));
+    for (const [key, value] of Object.entries(initial)) assert.equal(values.get(key), value);
+    if (history.startsWith("[")) assert.equal(JSON.parse(values.get("new:sync-backup:replaced"))[0].value, "Prior");
+    values.set("old:sync-timestamp:old:solution:NaN", "12");
+    await load();
+    assert.equal(JSON.parse(values.get(marker)).skipped, 10);
+    assert.equal(values.get("new:solution:NaN"), "Bad stamp");
+  }
+});
+
+test("denied storage skips startup silently", async () => {
+  for (const getter of [true, false]) {
+    const {storage, sandbox, load} = await importBrowser();
+    const deny = () => { throw new DOMException("Denied", "SecurityError"); };
+    if (getter) Object.defineProperty(sandbox.window, "localStorage", {get: deny});
+    else storage.getItem = deny;
+    await load();
+    assert.equal(sandbox.alert, undefined);
+    assert.equal(sandbox.restore, undefined);
+  }
+});
+
+test("quota failure between a value and its stamp retries with a single history copy", async () => {
+  const {storage, values, config, sandbox, load} = await importBrowser({
+    "old:solution:a": "New", "old:sync-timestamp:old:solution:a": "20",
+    "new:solution:a": "Draft", "new:sync-timestamp:new:solution:a": "10",
+    "old:solution:b": "Second",
+  });
+  const write = storage.setItem;
+  storage.setItem = (key, value) => {
+    if (key === "new:sync-timestamp:new:solution:a") throw new DOMException("Full", "QuotaExceededError");
+    write(key, value);
+  };
+  await load();
+  assert.match(sandbox.alert, /import incomplete.*storage is full/);
+  assert.doesNotMatch(sandbox.alert, /Sync is paused/);
+  assert.ok(!values.has(marker));
+  assert.equal(values.get("old:solution:a"), "New");
+  assert.equal(values.get("new:solution:a"), "New");
+  assert.ok(!values.has("new:solution:b"));
+  config.modules.exercises.sync = {endpoint: "https://example.test"};
+  values.set("new:sync-code", "connected");
+  await load();
+  assert.match(sandbox.alert, /Sync is paused/);
+  storage.setItem = write;
+  await load();
+  assert.equal(values.get("new:sync-timestamp:new:solution:a"), "20");
+  assert.equal(values.get("new:solution:b"), "Second");
+  assert.deepEqual(JSON.parse(values.get("new:sync-backup:replaced")).map(row => row.value), ["Draft"]);
+  assert.ok(values.has(marker));
+});
+
+test("site import preserves both stores' edits, deletions and history before sync and accepts old JSON", async () => {
+  const {values, sandbox, load} = await importBrowser();
   const shared = {date: "2026-12-01", hash: 123};
   const statement = {title: "Old", number: "1", tag: "TAG", statement: "Example"};
   const review = {text: "Good", hash: "a".repeat(64), model: "test", date: "2026-12-01"};
@@ -138,6 +293,7 @@ test("site import preserves both stores' edits, deletions and history before syn
   for (const site of ["old", "new"]) {
     values.set(site + ":" + history, JSON.stringify([record(site)]));
     for (const key of ["reading-mode", "last-visit", "reading-card:/sheet", "ai-settings:key:openai",
+      "ai-settings:provider", "ai-settings:model:openai", "reference-page:test",
       "sync-code", "synced-at", "sync-attempt"]) values.set(site + ":" + key, site);
   }
   seed("old", "solution:older", 20, "old draft");
@@ -150,19 +306,6 @@ test("site import preserves both stores' edits, deletions and history before syn
   seed("old", "shared:gone", 8, null);
   seed("other", "done:more", 9, "1");
   const original = new Map(values);
-  const api = await wire(sync);
-  const config = {site: {id: "new"}, modules: {exercises: {importFrom: ["old", "other"]}}};
-  const sandbox = {
-    TextEncoder, CSS: {escape: text => text}, api, window: {localStorage: storage},
-    document: {
-      addEventListener() {},
-      getElementById: () => ({textContent: JSON.stringify(config)}),
-      querySelector: () => null,
-    },
-  };
-  // Stop before constructing the UI, after running the real startup import.
-  const load = () => runInNewContext(exercises.replaceAll('import("./sync.js")', "api")
-    .replace("  function make(tag, className, text", "  globalThis.restore = importFile; return;\n$&"), sandbox);
   await load();
   for (const [key, value] of original) {
     if (!key.startsWith("new:") || value === "new") assert.equal(values.get(key), value, key);
@@ -182,7 +325,7 @@ test("site import preserves both stores' edits, deletions and history before syn
   for (const value of ["old", "new", "old draft", "discarded", "1"]) {
     assert.ok(replaced().some(row => row.value === value));
   }
-  assert.equal(values.get("new:imported:v1:old"), "1");
+  assert.equal(JSON.parse(values.get(marker)).skipped, 0);
   values.delete("new:solution:orphan");
   const first = new Map(values);
   await load();

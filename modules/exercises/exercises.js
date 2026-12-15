@@ -31,47 +31,94 @@
   const endpoint = options.sync?.endpoint;
   const stampPrefix = namespace + "sync-timestamp:";
   const syncBackupKey = namespace + "sync-backup:replaced";
-  const sources = options.importFrom ?? [];
+  const sources = [...new Set(options.importFrom ?? [])].filter(id =>
+    id && id !== siteId && !id.includes(":") && !siteId.includes(":"));
+  const marker = id => namespace + "imported:v1:" + id;
   function isProgressKey(key) {
     return key === requireSolutionKey || key.startsWith(prefix) || key.startsWith(solutionPrefix) ||
       key.startsWith(snapshotPrefix) || key.startsWith(feedbackPrefix) || key.startsWith(sharedPrefix);
   }
 
-  const store = {namespace, stampPrefix, backupKey: syncBackupKey, isProgressKey};
+  const statementLimit = 4096;
+  const encoder = new TextEncoder();
+  function validSnapshot(record) {
+    return record && typeof record.title === "string" && typeof record.number === "string" &&
+      typeof record.tag === "string" && typeof record.statement === "string" &&
+      encoder.encode(record.statement).length <= statementLimit &&
+      (record.overflowHash === undefined || record.overflowHash === (record.overflowHash >>> 0));
+  }
+
+  function validFeedback(record) {
+    return record && typeof record.text === "string" && record.text.trim() &&
+      typeof record.hash === "string" && /^[0-9a-f]{64}$/.test(record.hash) &&
+      typeof record.model === "string" && record.model.trim() &&
+      typeof record.date === "string" && Number.isFinite(Date.parse(record.date));
+  }
+
+  function validShare(record) {
+    return record && typeof record.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(record.date) &&
+      record.hash === (record.hash >>> 0);
+  }
+
+  function sourceKeys(storage, id) {
+    const keys = [];
+    for (let i = 0; i < storage.length; i++) {
+      const key = storage.key(i);
+      if (key?.startsWith(id + ":")) keys.push(key);
+    }
+    return keys;
+  }
+
+  let storage;
+  let hasSource = false;
+  try {
+    storage = window.localStorage;
+    if (sources.length) {
+      storage.getItem(requireSolutionKey);
+      hasSource = sources.some(id => sourceKeys(storage, id).length);
+    }
+  } catch {
+    // Browsers can deny the getter or access to the store itself.
+    storage = null;
+  }
+  const store = {storage, namespace, stampPrefix, backupKey: syncBackupKey, isProgressKey,
+    validators: {statement: validSnapshot, feedback: validFeedback, shared: validShare}};
   let importFailed = false;
   let pageReady = false;
   let indexLinks;
+  let sourceState;
   document.addEventListener("tex-site-index-links", ({detail}) => { indexLinks = detail; });
-  if (sources.length) {
-    // A first visit can finish loading the document while sync.js loads.
+  if (hasSource) {
     document.addEventListener("DOMContentLoaded", () => { pageReady = true; }, {once: true});
     try {
-      const storage = window.localStorage;
-      const marker = id => namespace + "imported:v1:" + id;
-      if (sources.some(id => !storage.getItem(marker(id)))) {
-        const {importSites} = await import("./sync.js");
-        const run = () => importSites({...store, storage}, sources, marker);
-        // Serialize first visits in different tabs with the same lock as sync.
+      const sync = await import("./sync.js");
+      sourceState = id => sync.sourceState(store, id, marker);
+      if (sources.some(id => !sourceState(id).current)) {
+        // Recheck the snapshot inside the lock in case another tab imported it.
+        const run = () => sync.importSites(store, sources, marker);
         if (globalThis.navigator?.locks?.request) await navigator.locks.request(namespace + "sync-code", run);
         else run();
       }
-    } catch {
-      importFailed = true;
-      const warning = document.createElement("p");
-      warning.setAttribute("role", "alert");
-      warning.textContent = "Progress import incomplete.  Sync is paused.  " +
-        "Check browser storage and reload to retry.  The original progress is unchanged.";
-      document.body.prepend(warning);
+    } catch (error) {
+      if (error.name === "SecurityError") {
+        storage = null;
+      } else {
+        importFailed = true;
+        const warning = document.createElement("p");
+        warning.setAttribute("role", "alert");
+        const paused = endpoint && storage.getItem(namespace + "sync-code") ? "Sync is paused.  " : "";
+        const retry = error.name === "QuotaExceededError" ?
+          "Browser storage is full.  Free space and reload to retry." : "Check browser storage and reload to retry.";
+        warning.textContent = "Progress import incomplete.  " + paused + retry + "  The original progress is unchanged.";
+        document.body.prepend(warning);
+      }
     }
   }
 
 (() => {
   let refreshFeedback;
   let scheduleSync;
-  let storage;
-  try {
-    storage = window.localStorage;
-  } catch {
+  if (!storage) {
     // Public threads remain readable even when the editor cannot store progress.
     if (shared) {
       for (const problem of document.querySelectorAll(`${problemSelector}[data-progress-ids]`)) {
@@ -131,8 +178,6 @@
     return id === undefined ? "" : storage.getItem(solutionPrefix + id);
   }
 
-  const statementLimit = 4096;
-  const encoder = new TextEncoder();
   const normalizeStatement = text => text.replace(/\s+/g, " ").trim();
 
   function statementHash(text) {
@@ -142,13 +187,6 @@
       hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
     }
     return hash >>> 0;
-  }
-
-  function validSnapshot(record) {
-    return record && typeof record.title === "string" && typeof record.number === "string" &&
-      typeof record.tag === "string" && typeof record.statement === "string" &&
-      encoder.encode(record.statement).length <= statementLimit &&
-      (record.overflowHash === undefined || record.overflowHash === (record.overflowHash >>> 0));
   }
 
   function readSnapshot(id) {
@@ -171,18 +209,6 @@
       if (value === null || storage.getItem(key) !== null) writeProgress(key, null);
       if (storage.getItem(snapshotPrefix + alias) !== null) writeProgress(snapshotPrefix + alias, null);
     }
-  }
-
-  function validFeedback(record) {
-    return record && typeof record.text === "string" && record.text.trim() &&
-      typeof record.hash === "string" && /^[0-9a-f]{64}$/.test(record.hash) &&
-      typeof record.model === "string" && record.model.trim() &&
-      typeof record.date === "string" && Number.isFinite(Date.parse(record.date));
-  }
-
-  function validShare(record) {
-    return record && typeof record.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(record.date) &&
-      record.hash === (record.hash >>> 0);
   }
 
   function readRecord(ids, prefix, valid) {
@@ -280,7 +306,10 @@
     if (target.matches("span[data-label]")) target = target.closest("div[data-tex-kind]") ?? target;
     if (target.dataset.texNumber) return target.dataset.texNumber;
     const heading = target.querySelector(":scope > p:first-of-type > strong:first-child");
-    if (heading) return heading.textContent.match(/(?:[A-Z]+ )?[A-Za-z]*\d+(?:\.\d+)*/)?.[0];
+    if (heading) {
+      const label = heading.textContent.trim().replace(/^\S+\s+/, "");
+      return label.match(/(?:[A-Z]+ )?[A-Za-z]*\d+(?:\.\d+)*/)?.[0];
+    }
     if (target.matches("h1,h2,h3,h4,h5,h6")) return target.textContent.match(/^§((?:[A-Z]+ )?[\w.]+?)\.\s/)?.[1];
 
     // A display's extra anchors precede its math span.  Read the original
@@ -848,8 +877,7 @@
       const bytes = encoder.encode(text);
       const snapshot = {
         title: sheetTitle ? sourceText(sheetTitle).trim() : document.title,
-        number: problem.classList.contains("problem") ? label.replace(/^Problem\s+/, "") :
-          problem.dataset.texNumber ?? label.replace(/^\S+\s+/, ""),
+        number: problem.dataset.texNumber ?? label.replace(/^\S+\s+/, ""),
         tag,
         statement: text,
       };
@@ -1316,7 +1344,7 @@
     destinations = [];
     knownIds = new Map();
     for (const sheet of sheets) {
-      const number = sheet.title.match(/^(?:[A-Z]+ )?[A-Za-z]*\d+/)?.[0];
+      const number = !listing && sheet.title.match(/^((?:[A-Z]+ )?[A-Za-z]*\d+)\.\s/)?.[1];
       const chapter = number ? "Chapter " + number : sheet.title;
       sheet.problems.forEach(([anchor, label], i) => {
         const url = new URL(sheet.url);
@@ -1332,8 +1360,8 @@
     document.addEventListener("tex-site-index-links", updateDestinations);
   }
 
-  function latestProblem() {
-    let latest, timestamp = 0;
+  function latestProblem(timestamp) {
+    let latest;
     const families = [solutionPrefix, prefix, feedbackPrefix, sharedPrefix];
     for (let i = 0; i < storage.length; i++) {
       const key = storage.key(i);
@@ -1365,13 +1393,6 @@
     }
 
     const update = () => {
-      const problem = placement && latestProblem();
-      if (problem) {
-        continuation.hidden = false;
-        link.href = problem.url;
-        link.textContent = problem.label;
-        return;
-      }
       let visit;
       try {
         visit = JSON.parse(storage.getItem(lastVisitKey));
@@ -1379,11 +1400,18 @@
         visit = null;
       }
       const sheet = sheets.find(sheet => sheet.url.pathname === visit?.path);
+      const problem = placement && latestProblem(sheet && Number.isSafeInteger(visit.time) ? visit.time : 0);
+      if (problem) {
+        continuation.hidden = false;
+        link.href = problem.url;
+        link.textContent = problem.label;
+        return;
+      }
       continuation.hidden = !sheet;
       if (!sheet) return;
       link.href = sheet.url.href;
       link.hash = "";
-      const chapter = sheet.title.replace(/^((?:[A-Z]+ )?[A-Za-z]*\d+)\.\s*/, "Chapter $1, ");
+      const chapter = listing ? sheet.title : sheet.title.replace(/^((?:[A-Z]+ )?[A-Za-z]*\d+)\.\s*/, "Chapter $1, ");
       link.textContent = chapter;
       if (visit.id && visit.label) {
         link.hash = encodeURIComponent(visit.id);
@@ -1409,6 +1437,60 @@
     const status = panel.querySelector('[role="status"]');
     document.body.append(panel);
     document.addEventListener("tex-site-index-links", renderOrphans);
+
+    if (sources.length && !importFailed) {
+      let session;
+      try {
+        session = window.sessionStorage;
+      } catch {
+        // The persistent copy can still be removed.
+      }
+      for (const id of sources) {
+        const row = make("p", "");
+        const note = make("span", "");
+        const remove = make("button", "", "Remove data for " + id);
+        remove.type = "button";
+        remove.dataset.removeSource = id;
+        row.append(note, remove);
+        status.before(row);
+
+        function updateSource() {
+          const keys = sourceKeys(storage, id);
+          const sessionKeys = session ? sourceKeys(session, id) : [];
+          row.hidden = !keys.length && !sessionKeys.length;
+          const {current, skipped} = keys.length ? sourceState?.(id) ?? {} : {current: true};
+          remove.disabled = !current;
+          note.textContent = !current ? "Old progress changed.  Reload to import it before removing this copy.  " :
+            skipped ? `Skipped ${skipped} invalid ${skipped === 1 ? "record" : "records"} from ${id}.  ` : "";
+          return {keys, sessionKeys, current, skipped};
+        }
+        remove.addEventListener("click", () => {
+          const {current, skipped} = updateSource();
+          if (!current) return;
+          const warning = skipped ? "This also deletes the skipped records.  " : "";
+          if (!window.confirm(`Remove all local data for ${id} from this browser, including saved API keys?  ` +
+              warning + "Imported progress will stay.  This cannot be undone.")) return;
+          try {
+            // An old tab may have saved more work since this panel opened.
+            const {keys, sessionKeys, current: stillCurrent} = updateSource();
+            if (!stillCurrent) return;
+            for (const sourceKey of keys) storage.removeItem(sourceKey);
+            for (const sourceKey of sessionKeys) session.removeItem(sourceKey);
+            status.textContent = `Removed local data for ${id}.`;
+          } catch {
+            status.textContent = `Could not remove all local data for ${id}.`;
+          } finally {
+            updateSource();
+          }
+        });
+        updateSource();
+        window.addEventListener("pageshow", event => { if (event.persisted) updateSource(); });
+        window.addEventListener("storage", event => {
+          if (event.storageArea === storage && (!event.key || event.key.startsWith(id + ":") ||
+              event.key === marker(id))) updateSource();
+        });
+      }
+    }
 
     function download(name, type, contents) {
       const url = URL.createObjectURL(new Blob([contents + "\n"], {type}));
@@ -1628,7 +1710,7 @@
       if (Array.isArray(backup.replacedEntries) && backup.replacedEntries.length) {
         try {
           const {importReplaced} = await import("./sync.js");
-          importReplaced({...store, storage}, backup.replacedEntries, sources);
+          importReplaced(store, backup.replacedEntries, sources);
         } catch {
           imported = "Progress imported, but replacement history could not be saved.";
         }
@@ -1667,7 +1749,7 @@
   if (!importFailed && endpoint && globalThis.crypto?.subtle) {
     import("./sync.js").then(({startSync}) => {
       scheduleSync = startSync({
-        ...store, endpoint, storage,
+        ...store, endpoint,
         optionalPrefixes: {feedback: feedbackPrefix, snapshots: snapshotPrefix, shared: sharedPrefix}, panel,
         refresh() {
           render();
@@ -1708,7 +1790,7 @@
   function recordVisit(problem) {
     const heading = problem?.querySelector(":scope > p:first-of-type > strong:first-child");
     save(namespace + "last-visit", JSON.stringify({
-      path: location.pathname, id: problem?.id, label: heading?.textContent,
+      path: location.pathname, id: problem?.id, label: heading?.textContent, time: Date.now(),
     }));
   }
 

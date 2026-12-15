@@ -680,7 +680,9 @@ test("the default client uses only local state and restores a deliberate reading
   const web = site({sync: false, feedback: false, id: "another-site"});
   const browser = await openBrowser(t, web);
   await browser.go(root + "sheet.html", mark(0));
-  assert.deepEqual(await capture(browser), {[local + "last-visit"]: JSON.stringify({path: sheetPath})});
+  const visit = JSON.parse(await browser.stored(local + "last-visit"));
+  assert.ok(Number.isSafeInteger(visit.time));
+  assert.deepEqual(await capture(browser), {[local + "last-visit"]: JSON.stringify({path: sheetPath, time: visit.time})});
   assert.equal(await browser.evaluate("document.querySelector('.shared-solutions, .solution-sharing')"), null);
   await browser.clickTrusted(".problem-hint-link");
   await until(() => browser.text(".problem-hint-body"), "Hint did not open");
@@ -819,20 +821,25 @@ test("the Overview exclusions preserve whole-page navigation and last visits", {
   const web = site({sync: false, feedback: false, overview: true});
   const browser = await openBrowser(t, web);
   const visit = i => ({path: sheetPath, id: `pr:${names[i]}`, label: `Problem ${i + 1}`});
+  async function checkVisit(i, version) {
+    const {time, ...record} = JSON.parse(await browser.stored(lastVisitKey));
+    assert.deepEqual(record, visit(i));
+    assert.equal(Number.isSafeInteger(time), version === "new");
+  }
   for (const version of ["old", "new"]) {
     web.use(version);
     await seed(browser, seeded);
     await browser.go(root + "sheet.html#pr:one", mark(0));
     assert.equal(await browser.evaluate("document.querySelector('.reading-toggle, .problem-hint-link')"), null);
-    assert.deepEqual(JSON.parse(await browser.stored(lastVisitKey)), visit(0));
+    await checkVisit(0, version);
     await browser.evaluate(`{
       localStorage.removeItem(${JSON.stringify(lastVisitKey)});
       window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
     }`);
-    assert.deepEqual(JSON.parse(await browser.stored(lastVisitKey)), visit(0));
+    await checkVisit(0, version);
     await browser.evaluate('location.hash = "#pr:three"');
     await until(async () => JSON.parse(await browser.stored(lastVisitKey))?.id === visit(2).id, "Hash visit was not saved");
-    assert.deepEqual(JSON.parse(await browser.stored(lastVisitKey)), visit(2));
+    await checkVisit(2, version);
     assert.equal(await browser.stored(cardKey), seeded[cardKey]);
   }
   assert.deepEqual(browser.errors, []);
@@ -929,12 +936,13 @@ test("changes refresh another open editor and a full store keeps the saved value
 });
 
 test("reading cards remain available when storage access is denied", {timeout: 30000}, async t => {
-  const browser = await openBrowser(t, site({sync: false, feedback: false}));
+  const browser = await openBrowser(t, site({sync: false, feedback: false, options: {importFrom: ["old"]}}));
   await browser.init(`Object.defineProperty(window, "localStorage", {
     get() { throw new DOMException("Denied", "SecurityError"); },
   });`);
   await browser.go(root + "sheet.html", ".reading-toggle");
   assert.equal(await browser.evaluate("document.querySelector('.progress-toggle')"), null);
+  assert.equal(await browser.text('[role="alert"]'), undefined);
   await browser.clickTrusted(".reading-toggle");
   assert.equal(await browser.evaluate("document.body.hasAttribute('data-reading-cards')"), true);
   assert.deepEqual(browser.errors, []);
@@ -1204,6 +1212,8 @@ test("GitHub copy converts math and sheet references outside code and uses the l
   await browser.go(root + "sheet.html", thread(0));
   await browser.evaluate(`{
     const other = document.getElementById("pr:three");
+    document.getElementById("pr:two").querySelector("strong").textContent = "PROBLEM 3.1";
+    document.querySelector("#lemma strong").textContent = "Lemma TEN S1.2.1";
     other.dataset.texKind = "problem";
     other.dataset.texNumber = "3a";
     other.querySelector("p").insertAdjacentHTML("beforeend", '<span id="pr:also" data-label="pr:also"></span>');
@@ -1229,7 +1239,7 @@ test("GitHub copy converts math and sheet references outside code and uses the l
     "$a_1$ and $b_2$ with $c_3$ and $$d_4$$.",
     "Display ", "$$", "e = f", "$$", " follows.",
     "$$", "g = h", "$$",
-    "See 2, 3a, 2.3, 5, 99, 1.2, `gone` and `missing`.", ...body.slice(-4),
+    "See 3.1, 3a, 2.3, TEN S1.2.1, 99, 1.2, `gone` and `missing`.", ...body.slice(-4),
     "", "Shared under CC BY 4.0.",
   ].join("\n"));
   assert.equal(JSON.parse(await browser.stored(keyFor("shared", ids[0][0]))).date, "2026-12-14");
@@ -1369,11 +1379,16 @@ test("a direct visit imports before sync and preserves the moved problem's sign-
   await browser.click("[data-sync-create]");
   const code = await until(() => browser.stored(codeKey), "No sync code");
   const second = await openBrowser(t, web);
-  await seed(second, {[codeKey]: code, "old:done:TAG2": "1", "old:sync-timestamp:old:done:TAG2": "20"});
+  await seed(second, {[codeKey]: code, "old:done:TAG2": "1", "old:sync-timestamp:old:done:TAG2": "20",
+    "old:sync-backup:replaced": "{", "old:statement:TAG2": "oops", "old:sync-timestamp:old:done:TAG1": "-2"});
   await second.go(root + "index.html", syncPanel);
   await until(() => second.stored(syncedKey), "First sync failed");
   assert.equal(await second.stored(solution(0)), "Original");
   assert.equal(await second.stored(done(1)), "1");
+  assert.equal(await second.stored(statement(1)), null);
+  assert.equal(await second.text('[role="alert"]'), undefined);
+  assert.match(await second.text("[data-remove-source]"), /old/);
+  assert.match(await second.text(".progress-panel"), /Skipped 3 invalid records from old/);
   const writes = (await writeCalls(second)).map(([, key]) => key);
   const completed = writes.indexOf(namespace + "imported:v1:old");
   assert.ok(completed >= 0 && completed < writes.indexOf(attemptKey));
@@ -1400,12 +1415,14 @@ test("an interrupted site import leaves the old keys and retries before starting
   await browser.go(root + "index.html", '[role="alert"]');
   assert.equal(await browser.stored("old:solution:TAG1"), "Original");
   assert.equal(await browser.stored(solution(0)), "Draft");
+  assert.doesNotMatch(await browser.text('[role="alert"]'), /Sync is paused/);
+  assert.equal(await browser.evaluate("document.querySelector('[data-remove-source]')"), null);
   assert.equal(await browser.stored(namespace + "imported:v1:old"), null);
   assert.equal(await browser.evaluate('document.querySelector(".progress-sync").hidden'), true);
   await browser.go(root + "index.html", syncPanel);
   assert.equal(await browser.stored(solution(0)), "Original");
   assert.equal(JSON.parse(await browser.stored(backupKey))[0].value, "Draft");
-  assert.equal(await browser.stored(namespace + "imported:v1:old"), "1");
+  assert.ok(JSON.parse(await browser.stored(namespace + "imported:v1:old")).fingerprint);
 });
 
 test("placed Continue uses the latest active edit in the linked set or the full catalogue", async t => {
@@ -1415,7 +1432,7 @@ test("placed Continue uses the latest active edit in the linked set or the full 
     web.route = async request => {
       const response = await route(request);
       if (request.url !== root + "index.html") return response;
-      const listing = [["second", "TEN 3. Second", [["other"]], [["pr:new", "Problem TEN 3.2.1"]]]];
+      const listing = [["second", "L2 bounds", [["other"]], [["pr:new", "Problem TEN 3.2.1"]]]];
       const body = (await response.text()).replace('<div id="content">',
         `<div id="content"><p data-exercises-continue="${scope}" hidden></p>` +
         (scope === "all" ? `<script type="application/json" id="tex-site-exercise-sheets">${JSON.stringify(listing)}</script>` : ""));
@@ -1437,7 +1454,73 @@ test("placed Continue uses the latest active edit in the linked set or the full 
       assert.equal(link, root + "second.html#pr%3Anew");
       assert.equal(await browser.text(".reading-continue a"), "Problem TEN 3.2.1");
       assert.match(await browser.text(".progress-orphans summary"), /^1 solution /);
+      await browser.click("[data-export-solutions]");
+      const {contents} = await browser.evaluate("downloads.at(-1)");
+      assert.match(contents, /L2 bounds, Problem TEN 3.2.1/);
+    }
+    if (scope === "links") {
+      await browser.go(root + "sheet.html#pr:three", mark(2));
+      await browser.go(root + "index.html", ".reading-continue a");
+      assert.equal(await browser.evaluate('document.querySelector(".reading-continue a").hash'), "#pr%3Athree");
     }
     assert.deepEqual(browser.errors, []);
   }
+});
+
+test("only a confirmed, up-to-date source copy is removed, including its private settings", async t => {
+  const web = site({sync: false, feedback: false, options: {importFrom: ["old", "empty"]}});
+  const browser = await openBrowser(t, web);
+  const source = {
+    "old:solution:TAG1": "Original", "old:sync-timestamp:old:solution:TAG1": "10",
+    "old:ai-settings:key:test": "secret", "old:ai-settings:provider": "private",
+    "old:sync-code": "unrelated", "old:reference-page:test": "cache",
+  };
+  await seed(browser, {...source, "older:solution:TAG1": "Keep", [namespace + "ai-settings:key:test"]: "Current"});
+  await browser.evaluate('sessionStorage.setItem("old:ai-settings:key:test", "session secret")');
+  const remove = '[data-remove-source="old"]';
+  await browser.go(root + "index.html", remove);
+  await browser.click(".progress-panel summary");
+  assert.equal(await browser.evaluate(`document.querySelector('[data-remove-source="empty"]').checkVisibility()`), false);
+  assert.equal(await browser.stored(namespace + "ai-settings:provider"), null);
+  assert.equal(await browser.stored(codeKey), null);
+  assert.equal(await browser.stored(namespace + "reference-page:test"), null);
+  await browser.evaluate("window.confirm = text => { window.promptText = text; return false; }");
+  await browser.click(remove);
+  assert.match(await browser.evaluate("promptText"), /old.*API keys/);
+  for (const [key, value] of Object.entries(source)) assert.equal(await browser.stored(key), value);
+  await browser.evaluate(`window.confirm = () => {
+    localStorage.setItem("old:solution:TAG1", "Late edit");
+    localStorage.setItem("old:sync-timestamp:old:solution:TAG1", "11");
+    return true;
+  }`);
+  await browser.click(remove);
+  assert.equal(await browser.stored("old:solution:TAG1"), "Late edit");
+  assert.match(await browser.text(progressPanel), /Reload to import/);
+  await browser.go(root + "index.html", remove);
+  assert.equal(await browser.stored(solution(0)), "Late edit");
+  await browser.evaluate("window.confirm = () => true");
+  await browser.click(remove);
+  const after = await capture(browser);
+  assert.equal(await browser.evaluate('sessionStorage.getItem("old:ai-settings:key:test")'), null);
+  assert.ok(!Object.keys(after).some(key => key.startsWith("old:")));
+  assert.equal(after[solution(0)], "Late edit");
+  assert.equal(after["older:solution:TAG1"], "Keep");
+  assert.equal(after[namespace + "ai-settings:key:test"], "Current");
+  assert.equal(await browser.evaluate(`document.querySelector('${remove}').parentNode.hidden`), true);
+  assert.deepEqual(browser.errors, []);
+});
+
+test("two tabs importing without a panel serialize the merge and retain one displaced draft", async t => {
+  const web = site({sync: false, feedback: false, options: {importFrom: ["old"], indexPanel: false}});
+  const browser = await openBrowser(t, web);
+  await seed(browser, {"old:solution:TAG1": "Late", "old:sync-timestamp:old:solution:TAG1": "11",
+    [solution(0)]: "Draft", [stamp(solution(0))]: "10"});
+  const other = await browser.newTab();
+  await other.init(instrument);
+  await Promise.all([browser.go(root + "sheet.html", mark(0)), other.go(root + "index.html", indexCount)]);
+  const writes = [...await writeCalls(browser), ...await writeCalls(other)];
+  assert.equal(writes.filter(([, key]) => key === namespace + "imported:v1:old").length, 1);
+  assert.equal(await other.stored(solution(0)), "Late");
+  assert.deepEqual(JSON.parse(await browser.stored(backupKey)).map(row => row.value), ["Draft"]);
+  assert.deepEqual([...browser.errors, ...other.errors], []);
 });

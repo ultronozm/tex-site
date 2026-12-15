@@ -536,6 +536,20 @@
         (should (string-search "§TEN S1.2. Main" (buffer-string))))
       (should-not (string-search "TEN S1" (tex2html-test--page "other.tex" body))))))
 
+(ert-deftest tex2html-area-title-keeps-existing-labels ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json" "{\"modules\":{\"chapters\":{}}}")
+    (tex2html-test--write "chapters.tex" "\\chapters@set{note}{TEN S1}% note\n")
+    (tex2html-test--write "note.tex" "")
+    (tex2html-test--write "note.aux" "")
+    (tex2html-test--write "note.html"
+      (concat "<html><head><title>TEN S1. Results</title><style></style></head>"
+              "<body><h1 class=\"title\">Chapter TEN S1. Results</h1></body></html>"))
+    (tex2html-postprocess-file "note.html" "note.tex")
+    (let ((page (tex2html-test--read "note.html")))
+      (should (string-search "<title>TEN S1. Results</title>" page))
+      (should (string-search "<h1 class=\"title\">Chapter TEN S1. Results</h1>" page)))))
+
 (ert-deftest tex2html-routes-discussions-by-the-first-matching-basename ()
   (tex2html-test--in-content-root
     (tex2html-test--write "config.json"
