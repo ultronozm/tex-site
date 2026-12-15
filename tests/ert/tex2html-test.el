@@ -567,6 +567,48 @@
         (should (string-search "§TEN S1.2. Main" (buffer-string))))
       (should-not (string-search "TEN S1" (tex2html-test--page "other.tex" body))))))
 
+(ert-deftest tex2html-area-numbers-drop-the-referring-sheets-own-code ()
+  "Print area numbers as LaTeX does in the sheet that refers to them."
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json" "{\"modules\":{\"reference-previews\":{}}}")
+    (tex2html-test--write "note.tex" (concat "\\externaldocument[s-]{same}\n"
+                                             "\\externaldocument[o-]{other}\n"))
+    (dolist (sibling '(("same" "ERH" "2") ("other" "TEN" "S1")))
+      (pcase-let ((`(,stem ,code ,number) sibling))
+        (tex2html-test--write
+         (concat stem ".aux")
+         (format (concat "\\providecommand\\chapters@@inarea[1]{}\\chapters@@inarea{%s}\n"
+                         "\\newlabel{chap}{{\\chapters@@number {%s}{%s}}{1}{}{chap.1}{}}\n"
+                         "\\newlabel{pr}{{\\chapters@@number {%s}{%s}.1.2}{1}{}{problem.1}{}}\n")
+                 code code number code number))))
+    (let* ((aux (concat "\\providecommand\\chapters@@inarea[1]{}\\chapters@@inarea{ERH}\n"
+                        "\\newlabel{chap}{{\\chapters@@number {ERH}{7}}{1}{}{chap.1}{}}\n"
+                        "\\newlabel{sec}{{\\chapters@@number {ERH}{7}.1}{1}{Start}{section.1}{}}\n"
+                        "\\newlabel{pr}{{\\chapters@@number {ERH}{7}.1.1}{1}{}{problem.1.1}{}}\n"
+                        "\\newlabel{eq}{{\\chapters@@number {ERH}{7}.1.1}{1}{}{equation.1.1}{}}\n"))
+           (refs (mapconcat
+                  (lambda (label)
+                    (format "<a href=\"#%s\" data-reference-type=\"%s\" data-reference=\"%s\">[%s]</a>"
+                            label (if (equal label "eq") "eqref" "ref") label label))
+                  '("chap" "sec" "pr" "eq" "s-chap" "s-pr" "o-chap" "o-pr") " "))
+           (body (concat "<h1 id=\"sec\">Start</h1>"
+                         "<div class=\"problem\" id=\"pr\"><p><strong>Problem 1</strong>.</p></div>"
+                         "<p>" refs "</p>"))
+           (html (tex2html-test--page "note.tex" body aux)))
+      (dolist (text '("<meta name=\"tex-site:chapter\" content=\"ERH 7\">"
+                      "<h1 id=\"sec\">§7.1. Start</h1>"
+                      "data-tex-number=\"7.1.1\"><p><strong>Problem 7.1.1</strong>"
+                      ">ERH 7</a> " ">7.1</a> " ">7.1.1</a> " ">(7.1.1)</a> "
+                      "data-reference=\"s-chap\">ERH 2</a>" "data-reference=\"s-pr\">2.1.2</a>"
+                      "data-reference=\"o-chap\">TEN S1</a>" "data-reference=\"o-pr\">TEN S1.1.2</a>"))
+        (should (string-search text html)))
+      (should-not (string-search "chapters@@" html))
+      ;; Without a recorded area, as outside any sheet, every number keeps its code.
+      (should (equal (gethash "pr" (tex2html-label-number-hash-table "note.aux")) "ERH 7.1.1"))
+      (should (equal (gethash "pr" (let ((tex2html--label-area "TEN"))
+                                     (tex2html-label-number-hash-table "other.aux")))
+                     "S1.1.2")))))
+
 (ert-deftest tex2html-area-title-keeps-existing-labels ()
   (tex2html-test--in-content-root
     (tex2html-test--write "config.json" "{\"modules\":{\"chapters\":{}}}")

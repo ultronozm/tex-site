@@ -51,7 +51,7 @@ function progressHelpers(values) {
     window: {localStorage: {getItem: key => values.get(key) ?? null}},
   };
   runInNewContext(exercises.replace("  function make(tag, className, text",
-    "  globalThis.helpers = {readSolution, statementHash, validSnapshot, validFeedback}; return;\n  function make(tag, className, text"),
+    "  globalThis.helpers = {readSolution, statementHash, validSnapshot, validFeedback, sameStatement}; return;\n  function make(tag, className, text"),
   sandbox);
   return sandbox.helpers;
 }
@@ -76,6 +76,18 @@ test("the first nonempty alias wins and snapshots check the UTF-8 limit", () => 
   const record = {text: "Correct.", date: "2026-12-01", model: "test", hash: "a".repeat(64)};
   assert.ok(validFeedback(record));
   assert.ok(!validFeedback({...record, hash: "a"}));
+});
+
+test("statements saved with the sheet's own area codes are unchanged", () => {
+  const {sameStatement} = progressHelpers(new Map());
+  const current = "By Problem 7.2.1 and (TEN 3.1.2), \\(x \\tag{7.1.1}\\) holds for 2.5 (7.1.)";
+  assert.ok(sameStatement(current, current));
+  assert.ok(sameStatement(current,
+    "By Problem ERH 7.2.1 and (TEN 3.1.2), \\(x \\tag{ERH 7.1.1}\\) holds for 2.5 (7.1.)"));
+  assert.ok(!sameStatement(current, current.replace("7.2.1", "7.2.2")));
+  assert.ok(!sameStatement(current, current.replace("TEN 3.1.2", "3.1.2")));
+  assert.ok(!sameStatement(current, "ERH " + current.replace("By ", "By  ")));
+  assert.ok(!sameStatement("Problem 7.2.1 a+b", "Problem ERH 7.2.1 aab"));
 });
 
 async function wire(source) {

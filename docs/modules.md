@@ -673,11 +673,27 @@ heading to keep it as `W1`.  Use full labels such as `TEN S1` in
 `stable-tags.assignChapters`.
 
 A normal space separates the code and number in the Org link, the generated
-LaTeX table and HTML.  With the section definition above, `\thechap`
-prints `TEN 3` and a reference can read “Problem TEN 3.2.1”.  Area labels
-also appear in HTML titles, chapter metadata, previews, search, stable tags
-and the collection PDF.  To show labels on several Org pages, include
-the same chapter lists in those pages and once each in the chapters index.
+LaTeX table and HTML.  The code appears where a chapter is named: in
+HTML titles and headings, chapter metadata, Org pages, the collection
+PDF's contents and bookmarks, and references to a chapter, where
+`Chapter~\ref{t3-chap}` prints “Chapter TEN 3”.  A sheet prints the
+numbers below the chapters of its own area without the code.  In `TEN 3`
+the sections read “§3.1” and the problems “Problem 3.2.1”, both in the
+PDF and in HTML, and a reference from `TEN 5` prints “Problem 3.2.1” as
+well.  A reference from another area keeps the code, as in “Problem TEN
+3.2.1”.  Tag pages, search results, backlinks and **Continue** show a
+sheet's numbers next to its title or chapter label.  To show labels on
+several Org pages, include the same chapter lists in those pages and once
+each in the chapters index.
+
+With area labels, the table defines `\thechap` as a robust command.  It
+prints the code unless a period follows and the sheet that prints it is
+in the same area, as in `\thechap.\arabic{section}`.  Each aux file
+records its sheet's area, which the converter reads to print the same
+numbers in HTML.  In prose, cite the sheet with `Chapter~\ref{chap}`
+rather than `\thechap`.  Give every numbered chapter a code or a named
+label such as `W1`, since a bare `2.1.1` would otherwise also fit an
+unprefixed Chapter 2.
 
 ### Collection PDF
 

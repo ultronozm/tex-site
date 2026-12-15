@@ -180,6 +180,15 @@
 
   const normalizeStatement = text => text.replace(/\s+/g, " ").trim();
 
+  // A sheet omits its own area code from numbers ("Problem 7.2.1" for
+  // "Problem ERH 7.2.1").  A statement saved with the codes is unchanged.
+  function sameStatement(current, saved) {
+    if (current === saved) return true;
+    const pattern = current.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/(^|[^\w.])(?=\d+\\\.\d)/g, "$1(?:[A-Z]+ )?");
+    return new RegExp("^" + pattern + "$").test(saved);
+  }
+
   function statementHash(text) {
     // Compare the entire statement even when only its beginning is saved.
     let hash = 2166136261;
@@ -925,7 +934,7 @@
       const snapshot = id === undefined ? null : readSnapshot(id);
       const current = snapshot && normalizeStatement(statement());
       const changed = snapshot && (snapshot.overflowHash === undefined
-        ? current !== normalizeStatement(snapshot.statement)
+        ? !sameStatement(current, normalizeStatement(snapshot.statement))
         : statementHash(current) !== snapshot.overflowHash);
       change.hidden = !changed;
       if (!changed) {

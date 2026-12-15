@@ -1,0 +1,19 @@
+#+TITLE: Area fixtures
+#+OPTIONS: toc:nil
+
+- [[file:warm-up.html][W1. Warm-up]]
+
+* Part E
+:PROPERTIES:
+:LABEL_PREFIX: ERH
+:END:
+
+- [[file:erh-first.html][ERH 1. First]]
+- [[file:erh-second.html][ERH 2. Second]]
+
+* Part T
+:PROPERTIES:
+:LABEL_PREFIX: TEN
+:END:
+
+- [[file:ten-first.html][TEN 1. Tensor]]
