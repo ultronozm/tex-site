@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- A note that cites area numbers through `xr-hyper` without loading
+  `chapters.tex` compiles again and prints them in full, as in “Problem
+  ERH 7.2.1”.  The aux files now write the area marker with `\csname`, which
+  gives `\relax` where it is undefined, instead of the undefined
+  `\chapters@@number`.  Run `tex-site chapters update` to regenerate
+  `chapters.tex`, then rebuild the PDFs of the area sheets so that their
+  aux files use the new form.  The converter reads both forms.
+- Tests: the Shared solutions row check ignores hidden buttons, whose zero
+  boxes overlapped the toggle when it crossed the top of the viewport in
+  CI.  The Chrome harness dismisses and records an unexpected dialog
+  instead of hanging, as it did with Chrome before 133, which lacks
+  `moveBefore` and asks before reloading a shared-solutions thread.
+
 ## 1.12.0 (2026-12-16)
 
 - Keep a heading's LaTeX label on the HTML heading when it starts a

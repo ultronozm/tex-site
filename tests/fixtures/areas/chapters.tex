@@ -13,7 +13,7 @@
     \def\chapters@@area{}\def\thechap{#1}%
   \else
     \def\chapters@@area{#1}%
-    \edef\thechap{\noexpand\chapters@@number{#1}{\zap@space#2\@empty}}%
+    \edef\thechap{\noexpand\protect\noexpand\csname chapters@@number\endcsname{#1} {\zap@space#2\@empty}}%
   \fi}
 \protected\def\chapters@@number#1#2{%
   \def\chapters@@code{#1}\def\chapters@@digits{#2}%

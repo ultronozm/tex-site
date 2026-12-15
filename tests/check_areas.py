@@ -2,7 +2,8 @@
 """Verify area numbers in the built area fixture's HTML and PDFs.
 
 Within a sheet and in references to a sheet of the same area, numbers
-omit the area code.  Chapters and numbers from other areas keep it.
+omit the area code.  Chapters and numbers from other areas keep it, also
+in a note that does not load the chapter table.
 """
 
 import argparse
@@ -40,6 +41,15 @@ EXPECTED = {
         "html": ["§1.1. Tensor heading", "<strong>Problem 1.1.1</strong>",
                  'data-reference="e2-pr:start">ERH 2.1.1</a>', 'data-reference="e2-chap">ERH 2</a>'],
         "pdf": ["1.1 Tensor heading", "Back: Problem ERH 2.1.1 and Chapter ERH 2."],
+    },
+    "overview": {
+        "title": "Overview",
+        "html": ["§1. Overview heading",
+                 'data-reference="e1-pr:start">ERH 1.1.1</a>', 'data-reference="t1-sec:start">TEN 1.1</a>',
+                 'data-reference="t1-eq:start">(TEN 1.1.1)</a>', 'data-reference="e1-chap">ERH 1</a>'],
+        "pdf": ["1 Overview heading",
+                "Without a chapter table: Problem ERH 1.1.1, Section TEN 1.1, "
+                "equation (TEN 1.1.1) and Chapter ERH 1."],
     },
     "warm-up": {
         "title": "Warm-up",

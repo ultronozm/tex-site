@@ -110,7 +110,8 @@ See Problem~\ref{pr:one}.
                      "Problem 1.1.1", 'data-reference="pr:one">1.1.1</a>'):
             self.assertIn(text, page)
         self.assertNotIn("TEN 1.1", page)
-        self.assertIn(r"{{\chapters@@number {TEN}{1}.1.1}", (self.root / (stem + ".aux")).read_text())
+        self.assertIn(r"{{\csname chapters@@number\endcsname {TEN} {1}.1.1}",
+                      (self.root / (stem + ".aux")).read_text())
         other = (self.root / "other.html").read_text()
         self.assertIn('data-reference="t-pr:one">TEN 1.1.1</a>', other)
         self.assertIn("§1.1. Start", other)
