@@ -1353,3 +1353,91 @@ test("a nonresponsive thread shows a notice until giscus responds", async t => {
   assert.equal(await browser.text(notice), undefined);
   assert.deepEqual(browser.errors, []);
 });
+
+test("a direct visit imports before sync and preserves the moved problem's sign-in return", async t => {
+  const options = {importFrom: ["old"], shared: {...shared, termPrefix: "old"}};
+  const web = site({feedback: false, options, comments: {...shared, transport: "iframe"}});
+  const browser = await openBrowser(t, web);
+  await seed(browser, {"old:solution:TAG1": "Original", "old:sync-timestamp:old:solution:TAG1": "12"});
+  await browser.go(root + "sheet.html?giscus=token&tex-site-solution=pr:one", thread(0) + " iframe");
+  assert.equal(await browser.stored(solution(0)), "Original");
+  const frame = new URL(await frameSrc(browser, 0));
+  assert.equal(frame.searchParams.get("term"), "old/tag/TAG1");
+  assert.equal(frame.searchParams.get("session"), "token");
+  assert.equal(await browser.stored(stamp(solution(0))), "12");
+  await browser.go(root + "index.html", syncPanel);
+  await browser.click("[data-sync-create]");
+  const code = await until(() => browser.stored(codeKey), "No sync code");
+  const second = await openBrowser(t, web);
+  await seed(second, {[codeKey]: code, "old:done:TAG2": "1", "old:sync-timestamp:old:done:TAG2": "20"});
+  await second.go(root + "index.html", syncPanel);
+  await until(() => second.stored(syncedKey), "First sync failed");
+  assert.equal(await second.stored(solution(0)), "Original");
+  assert.equal(await second.stored(done(1)), "1");
+  const writes = (await writeCalls(second)).map(([, key]) => key);
+  const completed = writes.indexOf(namespace + "imported:v1:old");
+  assert.ok(completed >= 0 && completed < writes.indexOf(attemptKey));
+  await browser.go(root + "index.html", syncPanel);
+  await until(() => browser.stored(done(1)), "Imported mark did not sync back");
+  assert.deepEqual([...browser.errors, ...second.errors], []);
+});
+
+test("an interrupted site import leaves the old keys and retries before starting sync", async t => {
+  const web = site({feedback: false, options: {importFrom: ["old"]}});
+  const browser = await openBrowser(t, web);
+  await seed(browser, {"old:solution:TAG1": "Original", "old:sync-timestamp:old:solution:TAG1": "12",
+    [solution(0)]: "Draft", [stamp(solution(0))]: "10"});
+  await browser.init(`{
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === ${JSON.stringify(backupKey)} && !sessionStorage.retry) {
+        sessionStorage.retry = "yes";
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      return original.call(this, key, value);
+    };
+  }`);
+  await browser.go(root + "index.html", '[role="alert"]');
+  assert.equal(await browser.stored("old:solution:TAG1"), "Original");
+  assert.equal(await browser.stored(solution(0)), "Draft");
+  assert.equal(await browser.stored(namespace + "imported:v1:old"), null);
+  assert.equal(await browser.evaluate('document.querySelector(".progress-sync").hidden'), true);
+  await browser.go(root + "index.html", syncPanel);
+  assert.equal(await browser.stored(solution(0)), "Original");
+  assert.equal(JSON.parse(await browser.stored(backupKey))[0].value, "Draft");
+  assert.equal(await browser.stored(namespace + "imported:v1:old"), "1");
+});
+
+test("placed Continue uses the latest active edit in the linked set or the full catalogue", async t => {
+  for (const scope of ["links", "all"]) {
+    const web = site({sync: false, feedback: false, options: {indexPanel: scope === "all"}});
+    const route = web.route;
+    web.route = async request => {
+      const response = await route(request);
+      if (request.url !== root + "index.html") return response;
+      const listing = [["second", "TEN 3. Second", [["other"]], [["pr:new", "Problem TEN 3.2.1"]]]];
+      const body = (await response.text()).replace('<div id="content">',
+        `<div id="content"><p data-exercises-continue="${scope}" hidden></p>` +
+        (scope === "all" ? `<script type="application/json" id="tex-site-exercise-sheets">${JSON.stringify(listing)}</script>` : ""));
+      return new Response(body, {headers: response.headers});
+    };
+    const browser = await openBrowser(t, web);
+    await seed(browser, {
+      [solution(1, 1)]: "Answer", [stamp(solution(1, 1))]: "25",
+      [done(0)]: "1", [stamp(done(0))]: "10", [stamp(solution(2))]: "90",
+      [keyFor("solution", "other")]: "Newer", [stamp(keyFor("solution", "other"))]: "50",
+    });
+    await browser.go(root + "index.html", ".reading-continue a");
+    const link = await browser.evaluate('document.querySelector(".reading-continue a").href');
+    if (scope === "links") {
+      assert.equal(link, root + "sheet.html#pr%3Atwo");
+      assert.equal(await browser.text(indexCount), "1/4");
+      assert.equal(await browser.evaluate('document.querySelector(".progress-panel")'), null);
+    } else {
+      assert.equal(link, root + "second.html#pr%3Anew");
+      assert.equal(await browser.text(".reading-continue a"), "Problem TEN 3.2.1");
+      assert.match(await browser.text(".progress-orphans summary"), /^1 solution /);
+    }
+    assert.deepEqual(browser.errors, []);
+  }
+});

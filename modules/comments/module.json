@@ -7,6 +7,14 @@
     "repoId": "string",
     "category": "string",
     "categoryId": "string",
+    "overrides": [{
+      "documents": "strings",
+      "repo": "string",
+      "repoId": "string",
+      "category": "string",
+      "categoryId": "string",
+      "pageTerm": "string"
+    }],
     "transport": "string",
     "mapping": "string",
     "theme": "string",

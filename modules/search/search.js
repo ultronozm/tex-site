@@ -136,9 +136,11 @@
       const link = document.createElement("a");
       const excerpt = document.createElement("span");
       link.href = row.url;
-      const chapter = options.chapterMeta && /^[a-z]?\d+$/i.test(row.chapter)
+      const chapter = options.chapterMeta && /^(?:[a-z]+ [a-z]*|[a-z]?)\d+$/i.test(row.chapter)
         ? "Chapter " + row.chapter : row.chapter;
-      link.textContent = row.label === chapter ? chapter : `${chapter} · ${row.label}`;
+      const label = options.chapterMeta && row.chapter.includes(" ") && row.label.startsWith(row.chapter + ". ")
+        ? row.label.slice(row.chapter.length + 2) : row.label;
+      link.textContent = label === chapter ? chapter : `${chapter} · ${label}`;
       excerpt.textContent = snippet(row, tokens);
       item.append(link, excerpt);
       if (/\\[([]/.test(item.textContent)) {

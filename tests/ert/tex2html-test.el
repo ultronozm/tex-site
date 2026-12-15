@@ -522,6 +522,40 @@
             (should (< module css))
           (should-not module))))))
 
+(ert-deftest tex2html-area-title-and-preview-share-the-standalone-number ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+      "{\"modules\":{\"chapters\":{\"output\":\"numbers.tex\"},\"reference-previews\":{}}}")
+    (tex2html-test--write "numbers.tex" "\\chapters@set{note}{TEN S1}% note\n")
+    (let ((body "<h1 class=\"title\">Results</h1><h1 id=\"s\">Main</h1>")
+          (aux "\\newlabel{chap}{{TEN S1}{1}}\n\\newlabel{s}{{TEN S1.2}{1}}\n"))
+      (with-temp-buffer
+        (insert (tex2html-test--page "note.tex" body aux))
+        (should (= 1 (how-many "tex-site:chapter" (point-min) (point-max))))
+        (should (string-search "TEN S1. Results" (buffer-string)))
+        (should (string-search "§TEN S1.2. Main" (buffer-string))))
+      (should-not (string-search "TEN S1" (tex2html-test--page "other.tex" body))))))
+
+(ert-deftest tex2html-routes-discussions-by-the-first-matching-basename ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+      (concat "{\"modules\":{\"comments\":{\"repo\":\"a/new\",\"overrides\":["
+              "{\"documents\":[\"old-*.tex\"],\"repo\":\"b/old\",\"pageTerm\":\"old/{stem}\"},"
+              "{\"documents\":[\"old-a.tex\"],\"repo\":\"later/match\"}]},"
+              "\"exercises\":{\"documents\":[\"*\"],\"shared\":{\"repo\":\"a/new\",\"overrides\":["
+              "{\"documents\":[\"old-?.tex\"],\"repo\":\"c/old\",\"termPrefix\":\"old\"}]}}}}"))
+    (dolist (name '("old-a.tex" "Old-a.tex"))
+      (let* ((old (equal name "old-a.tex"))
+             (modules (gethash "modules" (tex2html-test--page-config (tex2html-test--page name ""))))
+             (comments (gethash "comments" modules))
+             (shared (gethash "shared" (gethash "exercises" modules))))
+        (should (equal (gethash "repo" comments) (if old "b/old" "a/new")))
+        (should (equal (gethash "repo" shared) (if old "c/old" "a/new")))
+        (should (equal (gethash "pageTerm" comments) (and old "old/{stem}")))
+        (should (equal (gethash "termPrefix" shared) (and old "old")))
+        (should-not (gethash "overrides" comments))
+        (should-not (gethash "overrides" shared))))))
+
 (ert-deftest tex2html-reference-previews-publish-the-aux-chapter-number ()
   (tex2html-test--in-content-root
     (tex2html-test--write "config.json"
@@ -675,6 +709,27 @@
         (should (= (how-many "data-sheet-progress=\"" (point-min) (point-max)) 3))
         (should-not (re-search-forward "<a href=\"other.html\"[^>]*data-sheet-progress" nil t))
         (should (re-search-forward "data-sheet-progress=\"\\[\\[&quot;ABCD&quot;,&quot;old&quot;\\]\\]\"" nil t))))))
+
+(ert-deftest tex2html-exercises-org-progress-page-needs-no-index-or-panel ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+      (concat "{\"modules\":{\"exercises\":{\"documents\":[\"*.tex\"],"
+              "\"reviewLabels\":[\"review\"],\"progressPages\":[\"goal*.org\"]}}}"))
+    (tex2html-test--write "sheet.html"
+      (concat "<meta name=\"tex-site:source\" content=\"sheet.tex\">"
+              "<div id=\"review\" data-progress-ids=\"[&quot;TAG&quot;]\">"
+              "<p><strong>Problem TEN 2.1</strong></p></div>"))
+    (dolist (stem '("goal" "other"))
+      (tex2html-test--write (concat stem ".org") "- [[file:sheet.html][TEN 2. Sheet]]\n")
+      (tex2html-convert-org-file (expand-file-name (concat stem ".org"))))
+    (let* ((html (tex2html-test--read "goal.html"))
+           (options (gethash "exercises" (gethash "modules" (tex2html-test--page-config html)))))
+      (should (string-search "data-sheet-progress" html))
+      (should (string-search "tex-site:review-problems" html))
+      (should (string-search "tex-site/exercises/exercises.js" html))
+      (should (string-search "\"indexPanel\":false" html))
+      (should (equal (gethash "documents" options) ["*.tex"]))
+      (should-not (string-search "tex-site/exercises/" (tex2html-test--read "other.html"))))))
 
 (ert-deftest tex2html-exercises-index-selects-chapter-and-explicit-links ()
   (tex2html-test--in-content-root

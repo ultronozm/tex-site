@@ -794,6 +794,11 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
         if name in documents and feedback_options(config, name) and not path.is_file():
             selected.add(name)
     tex = sorted(name for name in selected if name.endswith(".tex"))
+    # Counts and destinations depend on the built sheets, including carried pages.
+    progress_pages = config.get("modules", {}).get("exercises", {}).get("progressPages", [])
+    if progress_pages and (selected or previous.get("documents") != sorted(documents)):
+        selected.update(name for name in documents if name.endswith(".org")
+                        and any(fnmatchcase(name, pattern) for pattern in progress_pages))
     org = sorted(name for name in selected if name.endswith(".org"))
     print(f"TeX files to build: {', '.join(tex) or '(none)'}", flush=True)
     print(f"Org files to build: {', '.join(org) or '(none)'}", flush=True)
@@ -831,7 +836,11 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     for path in old_contexts | built_contexts:
         if path not in contexts and not protected(path) and not path.is_dir():
             path.unlink(missing_ok=True)
-    build_org(org, env, restore, failures)
+    index_env = env.copy()
+    chapter_pages = index_chapter_pages(config, documents)
+    if chapter_pages is not None:
+        index_env["TEX_SITE_EXERCISE_CHAPTER_PAGES"] = json.dumps(chapter_pages)
+    build_org(org, index_env, restore, failures)
 
     problems = []
     default_css = copy_assets(config, previous)
@@ -853,10 +862,6 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
                                    protected, previous))
     for phase in ("after", "index", "final"):
         if phase == "index":
-            index_env = env.copy()
-            chapter_pages = index_chapter_pages(config, documents)
-            if chapter_pages is not None:
-                index_env["TEX_SITE_EXERCISE_CHAPTER_PAGES"] = json.dumps(chapter_pages)
             if not make_index(index_env, book_macros):
                 problems.append("Index generation failed.")
         else:

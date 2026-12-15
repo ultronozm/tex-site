@@ -2,6 +2,7 @@
   "name": "chapters",
   "description": "Number a collection of TeX notes from the index and optionally assemble its PDF book.",
   "assets": [],
+  "elisp": "chapters.el",
   "options": {
     "index": "string",
     "output": "string",

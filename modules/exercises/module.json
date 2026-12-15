@@ -9,6 +9,8 @@
   "options": {
     "environments": "strings",
     "aliases": "string",
+    "importFrom": "strings",
+    "progressPages": "strings",
     "reviewLabels": "strings",
     "reviewName": "string",
     "hints": "document-switch",
@@ -21,7 +23,15 @@
       "repoId": "string",
       "category": "string",
       "categoryId": "string",
-      "termPrefix": "string"
+      "termPrefix": "string",
+      "overrides": [{
+        "documents": "strings",
+        "repo": "string",
+        "repoId": "string",
+        "category": "string",
+        "categoryId": "string",
+        "termPrefix": "string"
+      }]
     },
     "feedback": {
       "providers": "strings",

@@ -98,6 +98,12 @@ def validate(value, schema, location, errors):
                 validate(child, schema[key], field, errors)
             else:
                 warn(f"{field}: unknown key")
+    elif isinstance(schema, list) and isinstance(schema[0], dict):
+        if not isinstance(value, list):
+            errors.append(f"{location}: expected an array of objects")
+        else:
+            for i, item in enumerate(value):
+                validate(item, schema[0], f"{location}[{i}]", errors)
     elif isinstance(schema, list):
         if not isinstance(value, list) or not all(isinstance(item, schema[0]) for item in value):
             errors.append(f"{location}: expected an array of strings")
@@ -140,6 +146,11 @@ def validate_site_settings(config, root, errors):
         if not site.get("id", "").strip():
             errors.append("config.json.site.id: set a nonempty storage namespace when exercises are enabled")
         validate_exercises(modules["exercises"], errors)
+        for source in modules["exercises"].get("importFrom", []):
+            if not source.strip() or ":" in source or source == site.get("id") or ":" in site.get("id", ""):
+                errors.append("config.json.modules.exercises.importFrom: expected other nonempty site IDs "
+                              "without namespace separators")
+    validate_overrides(modules.get("comments", {}), "config.json.modules.comments", errors)
     if modules.get("comments", {}).get("transport", "script") not in {"script", "iframe"}:
         errors.append("config.json.modules.comments.transport: expected script or iframe")
     book = config.get("modules", {}).get("chapters", {}).get("book")
@@ -162,6 +173,27 @@ def validate_search(options, errors):
             errors.append(f"{location}.{key}: expected nonempty TeX environment names")
 
 
+def validate_discussion(options, location, errors):
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", options.get("repo", ""), re.ASCII):
+        errors.append(f"{location}.repo: expected owner/repository")
+    for key in ("repoId", "category", "categoryId"):
+        if not options.get(key, "").strip():
+            errors.append(f"{location}.{key}: expected a nonempty string")
+
+
+def validate_overrides(options, location, errors):
+    for i, override in enumerate(options.get("overrides", [])):
+        path = f"{location}.overrides[{i}]"
+        globs = override.get("documents")
+        if not globs or not all(pattern.strip() for pattern in globs):
+            errors.append(f"{path}.documents: expected nonempty document globs")
+        if any(key in override for key in ("repo", "repoId", "category", "categoryId")):
+            validate_discussion(override, path, errors)
+        for key in ("termPrefix", "pageTerm"):
+            if key in override and not override[key].strip():
+                errors.append(f"{path}.{key}: expected a nonempty string")
+
+
 def validate_exercises(options, errors):
     location = "config.json.modules.exercises"
     if options.get("indexLinks", "all") not in {"all", "chapters"}:
@@ -175,13 +207,10 @@ def validate_exercises(options, errors):
         errors.append(f"{location}.reviewName: expected a nonempty string")
     if "shared" in options:
         shared = options["shared"]
-        if not re.fullmatch(r"[\w.-]+/[\w.-]+", shared.get("repo", ""), re.ASCII):
-            errors.append(f"{location}.shared.repo: expected owner/repository")
-        for key in ("repoId", "category", "categoryId", "termPrefix"):
-            if key == "termPrefix" and key not in shared:
-                continue
-            if not shared.get(key, "").strip():
-                errors.append(f"{location}.shared.{key}: expected a nonempty string")
+        validate_discussion(shared, location + ".shared", errors)
+        validate_overrides(shared, location + ".shared", errors)
+        if "termPrefix" in shared and not shared["termPrefix"].strip():
+            errors.append(f"{location}.shared.termPrefix: expected a nonempty string")
     if "endpoint" in options.get("sync", {}):
         endpoint = options["sync"]["endpoint"]
         try:
@@ -203,7 +232,8 @@ def validate_exercises(options, errors):
 
 
 def option_schema(options):
-    return {key: option_schema(kind) if isinstance(kind, dict) else OPTION_TYPES[kind]
+    return {key: option_schema(kind) if isinstance(kind, dict) else
+            [option_schema(kind[0])] if isinstance(kind, list) else OPTION_TYPES[kind]
             for key, kind in options.items()}
 
 

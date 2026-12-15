@@ -168,10 +168,14 @@ See [Modules](modules.md) for examples and browser behavior.
 | `modules.comments.reactionsEnabled` | String | `"1"` | `"0"` disables reactions on the main discussion post. |
 | `modules.comments.emitMetadata` | String | `"0"` | `"1"` enables giscus discussion metadata messages. |
 | `modules.comments.inputPosition` | String | `"bottom"` | `"top"` moves the comment input above the thread. |
+| `modules.comments.overrides` | Array of objects | `[]` | [Route page discussions](modules.md#discussion-overrides) by TeX basename and optionally set `pageTerm`. |
 | `modules.exercises` | Object | Omitted | `{"documents": ["parity.tex"]}` enables exercise controls on matching notes. |
 | `modules.exercises.documents` | Array of strings | Required | `["parity.tex"]` matches the TeX basename with case-sensitive globs.  A nonempty array is required.  `["*"]` matches every TeX note. |
 | `modules.exercises.environments` | Array of strings | `["problem", "exercise"]` | `["exercise"]` limits controls to labeled elements of this environment. |
 | `modules.exercises.indexLinks` | String | `"all"` | `"chapters"` limits index counts to chapter entries and explicitly marked links. |
+| `modules.exercises.progressPages` | Array of strings | `[]` | Org basename globs for [progress counts and Continue](modules.md#progress-on-org-pages). |
+| `modules.exercises.importFrom` | Array of strings | `[]` | [Import reader data](modules.md#merging-reader-data) from other site IDs on this origin. |
+| `modules.exercises.shared.overrides` | Array of objects | `[]` | [Route problem discussions](modules.md#discussion-overrides) by TeX basename and optionally set `termPrefix`. |
 
 The comments widget checks required values in the browser and stays hidden
 if they are missing or invalid.  Set `site.commentsScript` to `""` when
@@ -181,4 +185,5 @@ page if its manifest allows omission.  An empty array matches no pages.
 
 The chapters `index` and `output` paths are relative to the site root.
 The generated table is a LaTeX input and is excluded from the list of
-notes.  Commit it alongside the index sources.
+notes.  Commit it alongside the index sources.  For [area labels](modules.md#area-labels),
+set `LABEL_PREFIX` in the Org index.

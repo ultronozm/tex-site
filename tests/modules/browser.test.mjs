@@ -231,6 +231,29 @@ test("comments iframe is lazy, preserves the pathname term, and validates messag
   assert.deepEqual(browser.errors, []);
 });
 
+test("moved comments keep the old pathname term and the current callback for both transports", async t => {
+  for (const transport of ["script", "iframe"]) {
+    const {browser} = await commentsBrowser(t, {...settings, transport, pageTerm: "old/{stem}"});
+    const page = root + "sub/sheet.html?route=one";
+    await browser.go(page + "#anchor", discussion);
+    await browser.click(discussion + " summary");
+    if (transport === "script") {
+      await until(() => browser.evaluate("window.giscusClientLoaded"), "No giscus client load");
+      const data = await browser.evaluate('({...document.querySelector(".tex-site-discussion script").dataset})');
+      assert.equal(data.mapping, "specific");
+      assert.equal(data.term, "old/sheet");
+    } else {
+      const src = await until(() => browser.evaluate('document.querySelector(".tex-site-discussion iframe")?.src'),
+        "No comments frame");
+      const params = new URL(src).searchParams;
+      assert.equal(params.get("term"), "old/sheet");
+      assert.equal(params.get("origin"), page);
+      assert.equal(params.get("backLink"), page);
+    }
+    assert.deepEqual(browser.errors, []);
+  }
+});
+
 test("comments still defaults to the lazy giscus script", async t => {
   const {browser, requests} = await commentsBrowser(t, {...settings, mapping: "title"});
   await browser.go(root + "sub/sheet.html", discussion);

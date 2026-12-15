@@ -155,7 +155,7 @@ function backUpReplaced(storage, backupKey, replaced, imported = []) {
   }
   if (imported.length) {
     const identity = record => JSON.stringify([record.key, record.timestamp, record.value]);
-    const seen = new Set(previous.map(identity));
+    const seen = new Set([...previous, ...replaced].map(identity));
     for (const record of imported) {
       const id = identity(record);
       if (seen.has(id)) continue;
@@ -168,11 +168,104 @@ function backUpReplaced(storage, backupKey, replaced, imported = []) {
 }
 
 
-export function importReplaced(storage, backupKey, isProgressKey, records) {
-  const valid = records.filter(record => record && typeof record.key === "string" &&
-    isProgressKey(record.key) && typeof record.value === "string" &&
-    Number.isFinite(record.timestamp) && Number.isFinite(record.replacedAt));
-  backUpReplaced(storage, backupKey, [], valid);
+function historyRecords(records, namespace, sources, isProgressKey) {
+  const valid = [];
+  for (const record of records) {
+    if (typeof record?.key !== "string" || typeof record.value !== "string" ||
+        !Number.isFinite(record.timestamp) || !Number.isFinite(record.replacedAt)) continue;
+    const source = sources.find(prefix => record.key.startsWith(prefix));
+    if (!source) continue;
+    const key = namespace + record.key.slice(source.length);
+    if (isProgressKey(key)) valid.push({...record, key});
+  }
+  return valid;
+}
+
+export function importReplaced({storage, backupKey, namespace, isProgressKey}, records, sources) {
+  const prefixes = [namespace, ...sources.map(id => id + ":")];
+  backUpReplaced(storage, backupKey, [], historyRecords(records, namespace, prefixes, isProgressKey));
+}
+
+export function importSites(store, sources, markerKey) {
+  const {storage, namespace, backupKey, isProgressKey} = store;
+  const {snapshot, merge} = progressStore(store);
+  for (const id of sources) {
+    const source = id + ":";
+    const marker = markerKey(id);
+    if (source === namespace || storage.getItem(marker)) continue;
+    const records = JSON.parse(storage.getItem(source + backupKey.slice(namespace.length)) ?? "[]");
+    const history = historyRecords(records, namespace, [source], isProgressKey);
+    const incoming = snapshot(source);
+    const merged = merge(incoming, history);
+    for (const key of incoming.keys()) {
+      const [stamp, value] = merged.get(key);
+      if (storage.getItem(key) !== value || Number(storage.getItem(store.stampPrefix + key)) !== stamp) {
+        throw new SyncError("could not verify imported progress");
+      }
+    }
+    storage.setItem(marker, "1");
+  }
+}
+
+function progressStore({storage, namespace, stampPrefix, backupKey, isProgressKey, refresh}) {
+  function snapshot(source = namespace) {
+    const entries = new Map();
+    const stamps = source + stampPrefix.slice(namespace.length);
+    for (let i = 0; i < storage.length; i++) {
+      const name = storage.key(i);
+      const original = name?.startsWith(stamps) ? name.slice(stamps.length) : name;
+      if (!original?.startsWith(source)) continue;
+      const key = namespace + original.slice(source.length);
+      if (isProgressKey(key) && !entries.has(key)) {
+        const stamp = Number(storage.getItem(stamps + original));
+        if (source !== namespace && (!Number.isSafeInteger(stamp) || stamp < 0)) {
+          throw new SyncError("invalid progress timestamp");
+        }
+        entries.set(key, [stamp, storage.getItem(original)]);
+      }
+    }
+    return entries;
+  }
+
+  function merge(remote, history) {
+    const local = snapshot();
+    const updates = [];
+    const replaced = [];
+    const replacedAt = Date.now();
+    for (const [key, entry] of remote) {
+      const previous = local.get(key);
+      const take = newer(entry, previous);
+      if (take) updates.push([key, entry]);
+      // A site import must also keep drafts that lose to newer local values.
+      if (previous && entry[1] !== previous[1] && (take || history)) {
+        const [timestamp, value] = take ? previous : entry;
+        if (value !== null) replaced.push({key, timestamp, replacedAt, value});
+      }
+    }
+    backUpReplaced(storage, backupKey, replaced, history);
+    let changed = false;
+    try {
+      for (const [key, entry] of updates) {
+        const [stamp, value] = entry;
+        const [previousStamp, previous] = local.get(key) ?? [0, null];
+        if (storage.getItem(key) !== previous || Number(storage.getItem(stampPrefix + key)) !== previousStamp) {
+          throw new Error("local progress changed during sync");
+        }
+        if (previous !== value) {
+          if (value === null) storage.removeItem(key);
+          else storage.setItem(key, value);
+          changed = true;
+        }
+        storage.setItem(stampPrefix + key, String(stamp));
+        local.set(key, entry);
+      }
+    } finally {
+      if (changed) refresh?.();
+    }
+    return local;
+  }
+
+  return {snapshot, merge};
 }
 
 export function startSync({namespace, endpoint, storage, isProgressKey, stampPrefix, backupKey, optionalPrefixes, refresh, panel}) {
@@ -198,49 +291,7 @@ export function startSync({namespace, endpoint, storage, isProgressKey, stampPre
   const locks = navigator.locks;
   const lock = action => typeof locks?.request === "function" ? locks.request(codeKey, action) : action();
 
-  function snapshot() {
-    const entries = new Map();
-    for (let i = 0; i < storage.length; i++) {
-      const name = storage.key(i);
-      const key = name?.startsWith(stampPrefix) ? name.slice(stampPrefix.length) : name;
-      if (key && isProgressKey(key) && !entries.has(key)) {
-        entries.set(key, [Number(storage.getItem(stampPrefix + key)), storage.getItem(key)]);
-      }
-    }
-    return entries;
-  }
-
-  function merge(remote) {
-    const local = snapshot();
-    const updates = [...remote].filter(([key, entry]) => newer(entry, local.get(key)));
-    const replaced = [];
-    const replacedAt = Date.now();
-    for (const [key, [, value]] of updates) {
-      const [timestamp, previous] = local.get(key) ?? [];
-      if (previous && previous !== value) replaced.push({key, timestamp, replacedAt, value: previous});
-    }
-    backUpReplaced(storage, backupKey, replaced);
-    let changed = false;
-    try {
-      for (const [key, entry] of updates) {
-        const [stamp, value] = entry;
-        const [previousStamp, previous] = local.get(key) ?? [0, null];
-        if (storage.getItem(key) !== previous || Number(storage.getItem(stampPrefix + key)) !== previousStamp) {
-          throw new Error("local progress changed during sync");
-        }
-        if (previous !== value) {
-          if (value === null) storage.removeItem(key);
-          else storage.setItem(key, value);
-          changed = true;
-        }
-        storage.setItem(stampPrefix + key, String(stamp));
-        local.set(key, entry);
-      }
-    } finally {
-      if (changed) refresh();
-    }
-    return local;
-  }
+  const {snapshot, merge} = progressStore({storage, namespace, stampPrefix, backupKey, isProgressKey, refresh});
 
   async function put(id, key, entries, headers) {
     let body;

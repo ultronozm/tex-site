@@ -229,7 +229,8 @@ def build_book(root, config, documents, target, macros, timeout):
                 subtitle = "\\vspace{1.5em}\n" + rf"{{\large {tex_title(subtitle)}\par}}"
             tex = Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
                 title=tex_title(title), author=tex_title(author), subtitle=subtitle, opening=opening,
-                footer=cover_footer(site, options, built, revision), sheets=sheets)
+                footer=cover_footer(site, options, built, revision), sheets=sheets,
+                numberwidth="6em" if any(" " in entry.number for entry in entries) else "2.3em")
             (directory / "book.tex").write_text(tex, encoding="utf-8")
             for _ in range(3):
                 tool(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape",

@@ -9,7 +9,7 @@
     const {
       repo, repoId, category, categoryId, transport = "script",
       mapping = "pathname", theme = "preferred_color_scheme", lang = "en",
-      strict, reactionsEnabled, emitMetadata, inputPosition,
+      strict, reactionsEnabled, emitMetadata, inputPosition, pageTerm,
     } = options;
     const nonempty = value => typeof value === "string" && Boolean(value.trim());
     if (![repo, repoId, category, categoryId, theme, lang].every(nonempty) ||
@@ -19,8 +19,14 @@
         ![strict, reactionsEnabled, emitMetadata].every(value => [undefined, "0", "1"].includes(value)) ||
         ![undefined, "top", "bottom"].includes(inputPosition) ||
         !/^[a-z]{2,3}(?:-[a-z0-9]+)*$/i.test(lang)) return null;
-    return {transport, repo, repoId, category, categoryId, mapping, theme, lang,
+    const settings = {transport, repo, repoId, category, categoryId, mapping, theme, lang,
       strict, reactionsEnabled, emitMetadata, inputPosition};
+    if (nonempty(pageTerm)) {
+      const stem = location.pathname.split("/").pop().replace(/\.html$/, "");
+      settings.mapping = "specific";
+      settings.term = pageTerm.replaceAll("{stem}", () => stem);
+    }
+    return settings;
   }
 
   function useScript(discussion, options) {
@@ -162,7 +168,8 @@
     if (pageFrame) {
       discussion.addEventListener("toggle", () => {
         if (!discussion.open || discussion.querySelector("iframe")) return;
-        discussion.append(discussionFrame(options, discussionTerm(page, options.mapping), "Comments"));
+        const term = options.term ?? discussionTerm(page, options.mapping);
+        discussion.append(discussionFrame(options, term, "Comments"));
       });
       if (returnedSession && !problemReturn) discussion.open = true;
     }

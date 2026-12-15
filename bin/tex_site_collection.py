@@ -16,6 +16,7 @@ LINK = re.compile(
 NOTE = re.compile(r'file:([^/]+)\.html')
 NAMED = re.compile(r'^([A-Za-z]+[0-9]+)\. ')
 NUMBERED = re.compile(r'^[0-9]+\. +')
+AREA = re.compile(r'^[A-Z]+ (?=[A-Za-z]*[0-9]+\. )')
 
 
 class CollectionError(ValueError):
@@ -94,12 +95,31 @@ def read_collection(root, index, documents, *, sources=None, front_links=()):
     found_front = set()
     part = ""
     part_location = ()
-    next_number = 1
+    counts = {}
+    prefix = ""
+    drawer = None
     for file, line, text in collection_lines(root, index, sources):
+        if drawer:
+            field = text.strip().upper()
+            if field == ":END:":
+                drawer = None
+            elif field.startswith(":LABEL_PREFIX:"):
+                code = text.split(":", 2)[2].strip()
+                if prefix or not re.fullmatch("[A-Z]+", code):
+                    raise CollectionError(f"{file}:{line}: expected one LABEL_PREFIX of uppercase ASCII letters")
+                prefix = code + " "
+            elif not field.startswith(":"):
+                raise CollectionError(f"{drawer}: missing :END: in property drawer")
+            continue
         heading = PART.match(text)
         if heading:
             part = heading[1].strip()
             part_location = (file, line)
+            prefix = ""
+            continue
+        if part_location == (file, line - 1) and text.strip().upper() == ":PROPERTIES:":
+            drawer = f"{file}:{line}"
+            continue
         item = ITEM.match(text)
         if item:
             link = LINK.search(text, item.end())
@@ -124,21 +144,26 @@ def read_collection(root, index, documents, *, sources=None, front_links=()):
             if stem in seen_stems:
                 raise CollectionError(f"{file}:{line}: note {stem!r} is listed twice")
             seen_stems.add(stem)
+            if prefix and label:
+                label = AREA.sub("", label)
             named = NAMED.match(label) if item and label else None
             if not item:
                 number, title = "", label
             elif named:
-                number = named[1]
+                number = prefix + named[1]
                 if number in seen_names:
                     raise CollectionError(f"{file}:{line}: chapter name {number!r} is used twice")
                 seen_names.add(number)
                 title = label[named.end():]
+                label = prefix + label
             else:
-                number = str(next_number)
-                next_number += 1
+                counts[prefix] = counts.get(prefix, 0) + 1
+                number = prefix + str(counts[prefix])
                 title = NUMBERED.sub("", label, count=1) if label else stem
                 label = f"{number}. {title}"
             entries.append(Entry(stem, number, label, title, part, file, line, part_location))
+    if drawer:
+        raise CollectionError(f"{drawer}: missing :END: in property drawer")
     missing = [label for label in front_links if label not in found_front]
     if missing:
         raise CollectionError(f"{index}: missing front links before the first Part: {', '.join(missing)}")
