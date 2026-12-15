@@ -314,7 +314,13 @@ class RepositoryTest(unittest.TestCase):
               prefix.replace("TEN", "CMP") + "- [[file:e.html][Text]]\n")
         docs = {f"{stem}.tex" for stem in "abcdefgh"}
         changes = cli.chapter_changes(Path.cwd(), {}, docs)
-        self.assertIn(r"\chapters@set{f}{TEN 3}% f", changes[Path("chapters.tex")])
+        table = changes[Path("chapters.tex")]
+        self.assertIn(r"\chapters@set{f}{TEN 3}% f", table)
+        # Sheets print their own area's numbers without the code.  Pandoc,
+        # which reads the table too, skips the argument of \@firstofone.
+        self.assertIn("\n\\@firstofone{%\n", table)
+        self.assertIn(r"\expandafter\chapters@@parse\chapters@@value\@nil}}", table)
+        self.assertNotIn(r"\edef\thechap", table.split(r"\providecommand\chapnumber")[1])
         for path, contents in changes.items():
             write(path, contents)
         self.assertEqual(cli.chapter_changes(Path.cwd(), {}, docs), {})
@@ -325,6 +331,21 @@ class RepositoryTest(unittest.TestCase):
         write("more.org", "* Bad\n" + prefix.replace("TEN", r"\oops"))
         with self.assertRaisesRegex(CollectionError, "more.org:4: .*LABEL_PREFIX"):
             cli.chapter_changes(Path.cwd(), {}, docs)
+
+    def test_area_numbers_in_aux_files_print_as_in_their_sheet(self):
+        from tex_site_chapters import area_number, aux_area
+        from tex_site_tags import aux_numbers
+        write("note.aux", "\\relax\n\\providecommand\\chapters@@inarea[1]{}\\chapters@@inarea{ERH}\n"
+              "\\newlabel{chap}{{\\chapters@@number {ERH}{7}}{1}{}{chap.1}{}}\n"
+              "\\newlabel{pr}{{\\chapters@@number {ERH}{7}.2.1}{1}{}{problem.2.1}{}}\n"
+              "\\newlabel{eq}{{(\\chapters@@number {ERH}{S1}.1)}{1}{}{equation.1}{}}\n"
+              "\\newlabel{plain}{{3.1}{1}}\n")
+        self.assertEqual(aux_numbers(Path("note.aux")),
+                         {"chap": "ERH 7", "pr": "7.2.1", "eq": "(S1.1)", "plain": "3.1"})
+        self.assertEqual(aux_area(Path("note.aux").read_text()), "ERH")
+        self.assertEqual(area_number(r"\chapters@@number {ERH}{7}.2.1", "TEN"), "ERH 7.2.1")
+        self.assertEqual(area_number(r"\chapters@@number{ERH}{7}", "ERH"), "ERH 7")
+        self.assertEqual(area_number(r"\chapters@@number {ERH}{7}.2", None), "ERH 7.2")
 
     def test_collection_reports_duplicate_entries_and_recursive_includes(self):
         write("index.org", '- [[file:a.html][S3. First]]\n#+INCLUDE: "other.org"\n')
@@ -383,6 +404,7 @@ class RepositoryTest(unittest.TestCase):
             rf"\chapters@set{{20261125T001000}}{{2}}% {stem}",
         ])
         self.assertIn(r"List it in contents.org\MessageBreak", table)
+        self.assertNotIn("chapters@@", table)
         paths = (guide, Path("contents.org"), output)
         times = [file.stat().st_mtime_ns for file in paths]
         for command in ("check", "update"):

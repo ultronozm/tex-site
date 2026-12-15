@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Print area labels only where a chapter is named.  In a sheet of
+  `ERH 7`, sections, statements and equations read “§7.1” and
+  “Problem 7.2.2”, and so do references to them from other `ERH` sheets.
+  References from other areas and to chapters keep the code, as in
+  “Problem TEN 3.2.1” and “Chapter ERH 7”.  PDFs and HTML agree.  Tag
+  pages, search results and backlinks show these numbers beside the
+  chapter's label.  Run `tex-site chapters update` to regenerate
+  `chapters.tex`.  Sites without `LABEL_PREFIX` keep the same table.
+- Exercises: a saved statement that differs from the current one only by
+  these area codes does not count as a changed problem.
+
 ## 1.11.0 (2026-12-16)
 
 - Publish several collection PDFs with `modules.chapters.books`.  Give each

@@ -139,9 +139,45 @@ Return nil and leave point unchanged if there is no balanced group."
       (delete-char 1))
     (buffer-string)))
 
+(defvar tex2html--label-area nil
+  "Area code of the note whose labels are being read, or nil.
+A chapter table with area labels writes numbers such as \"7.1\" in a
+note of area ERH as \\chapters@@number {ERH}{7}.1 in the aux file.
+`tex2html-label-number-hash-table' prints them as LaTeX does in a note
+of this area: \"7.1\" in area ERH and \"ERH 7.1\" elsewhere.  A
+chapter number, with no \".\" after it, keeps its code.")
+
+(defconst tex2html--area-number-regexp
+  "\\\\chapters@@number[ \t]*{\\([A-Z]+\\)}{\\([^{}]*\\)}\\(\\.\\)?"
+  "Match an area number written by the chapter table.")
+
+(defun tex2html--area-number (text &optional area)
+  "Print the area numbers in aux TEXT as LaTeX does in a note of AREA."
+  (let ((case-fold-search nil))
+    (replace-regexp-in-string
+     tex2html--area-number-regexp
+     (lambda (match)
+       (let ((code (match-string 1 match))
+             (digits (match-string 2 match))
+             (dot (match-string 3 match)))
+         (if (and dot (equal code area))
+             (concat digits dot)
+           (concat code " " digits dot))))
+     text t t)))
+
+(defun tex2html--aux-area (aux-file)
+  "Return the area code that AUX-FILE records for its note, or nil."
+  (when (file-readable-p aux-file)
+    (with-temp-buffer
+      (insert-file-contents aux-file)
+      (let ((case-fold-search nil))
+        (when (re-search-forward "\\\\chapters@@inarea{\\([A-Z]+\\)}" nil t)
+          (match-string 1))))))
+
 (defun tex2html-label-number-hash-table (aux-file)
   "Return a hash table mapping labels in AUX-FILE to their LaTeX numbers.
-Return an empty table if the file is unreadable."
+Print area numbers for a note in `tex2html--label-area'.  Return an
+empty table if the file is unreadable."
   (let ((hash (make-hash-table :test 'equal)))
     (when (file-readable-p aux-file)
       (with-temp-buffer
@@ -156,7 +192,9 @@ Return an empty table if the file is unreadable."
                                 (insert data)
                                 (goto-char (point-min))
                                 (tex2html--read-tex-group))))
-            (puthash label (tex2html--unwrap-tex-group number) hash)))))
+            (puthash label (tex2html--area-number (tex2html--unwrap-tex-group number)
+                                                 tex2html--label-area)
+                     hash)))))
     hash))
 
 (defun tex2html--label-number (labels label)
@@ -804,14 +842,15 @@ TEX-FILE defaults to the sibling of AUXFILE.  EXTERNAL-AUXFILES can
 override the source's external documents for callers without xr prefixes."
   (setq auxfile (or auxfile (concat (file-name-sans-extension (buffer-file-name)) ".aux"))
         tex-file (or tex-file (concat (file-name-sans-extension auxfile) ".tex")))
-  (let ((labels (tex2html-label-number-hash-table auxfile))
-        (documents (tex2html--external-label-tables
-                    (if external-auxfiles
-                        (mapcar #'tex2html--external-document-from-auxfile external-auxfiles)
-                      (when (file-readable-p tex-file)
-                        (with-temp-buffer
-                          (insert-file-contents tex-file)
-                          (tex2html-collect-external-documents-in-tex-buffer)))))))
+  (let* ((tex2html--label-area (tex2html--aux-area auxfile))
+         (labels (tex2html-label-number-hash-table auxfile))
+         (documents (tex2html--external-label-tables
+                     (if external-auxfiles
+                         (mapcar #'tex2html--external-document-from-auxfile external-auxfiles)
+                       (when (file-readable-p tex-file)
+                         (with-temp-buffer
+                           (insert-file-contents tex-file)
+                           (tex2html-collect-external-documents-in-tex-buffer)))))))
     (tex2html-add-mathjax-macros tex-file)
     (tex2html--fix-bibliography tex-file)
     (tex2html--label-displays labels)

@@ -77,10 +77,15 @@ class StableTags(unittest.TestCase):
         self.write("config.json", json.dumps(self.config))
         self.write("index.org", '#+TITLE: All\n#+HTML: <p data-exercises-continue="all" hidden></p>\n')
         self.write("goal.org", "#+TITLE: Goal\n* Part I\n:PROPERTIES:\n:LABEL_PREFIX: TEN\n:END:\n"
-                   f"- [[file:{stem}.html][One]]\n- [[file:other.html][Two]]\n")
-        for file in (FIRST, "other.tex"):
+                   f"- [[file:{stem}.html][One]]\n"
+                   "* Part II\n:PROPERTIES:\n:LABEL_PREFIX: ERH\n:END:\n- [[file:other.html][Two]]\n")
+        for file, external, text in (
+                (FIRST, "", ""),
+                ("other.tex", rf"\externaldocument[t-]{{{stem}}}", r"Compare Problem~\ref{t-pr:one}.")):
             self.write(file, r"""\documentclass{article}
+\usepackage{xr-hyper}
 \usepackage{hyperref}
+""" + external + r"""
 \newcounter{chap}\input{chapters}\chapnumber{\jobname}
 \renewcommand{\thesection}{\thechap.\arabic{section}}
 \newtheorem{problem}{Problem}[section]
@@ -90,6 +95,7 @@ class StableTags(unittest.TestCase):
 \section{Start}\label{sec:start}
 \begin{problem}\label{pr:one} Try it. \end{problem}
 See Problem~\ref{pr:one}.
+""" + text + r"""
 \end{document}
 """)
         self.commit("Make a goal page")
@@ -98,19 +104,28 @@ See Problem~\ref{pr:one}.
         self.commit("Assign chapter labels and tags")
         self.call(CLI, "build", "--all", "--previous", "", "--strict")
         page = (self.root / (stem + ".html")).read_text()
+        # A sheet omits its own area code below the chapter.
         for text in ("<title>TEN 1. Test sheet</title>", 'class="title">TEN 1. Test sheet',
-                     'name="tex-site:chapter" content="TEN 1"', "§TEN 1.1. Start",
-                     "Problem TEN 1.1.1", 'data-reference="pr:one">TEN 1.1.1</a>'):
+                     'name="tex-site:chapter" content="TEN 1"', "§1.1. Start",
+                     "Problem 1.1.1", 'data-reference="pr:one">1.1.1</a>'):
             self.assertIn(text, page)
-        self.assertIn("{{TEN 1.1.1}", (self.root / (stem + ".aux")).read_text())
+        self.assertNotIn("TEN 1.1", page)
+        self.assertIn(r"{{\chapters@@number {TEN}{1}.1.1}", (self.root / (stem + ".aux")).read_text())
+        other = (self.root / "other.html").read_text()
+        self.assertIn('data-reference="t-pr:one">TEN 1.1.1</a>', other)
+        self.assertIn("§1.1. Start", other)
         self.assertTrue((self.root / "book.pdf").is_file())
+        # Outside the sheets, the numbers stand beside the chapter's label.
         self.assertIn("Chapter TEN 1", (self.root / "tag/2222.html").read_text())
-        self.assertIn("Problem TEN 1.1.1", (self.root / "tags.html").read_text())
+        tags = (self.root / "tags.html").read_text()
+        self.assertRegex(tags, r"<td>TEN 1</td><td><a href=\"[^\"]+#pr:one\">Problem 1\.1\.1</a>")
+        self.assertIn("Tag 2224 is Problem 1.1.1 of Chapter TEN 1:", (self.root / "tag/2224.html").read_text())
         rows = json.loads((self.root / "search.json").read_text())["rows"]
-        self.assertIn(["TEN 1", stem + ".html#pr:one", "Problem TEN 1.1.1", "Try it."], rows)
+        self.assertIn(["TEN 1", stem + ".html#pr:one", "Problem 1.1.1", "Try it."], rows)
+        self.assertIn(["ERH 1", "other.html#pr:one", "Problem 1.1.1", "Try it."], rows)
         landing = (self.root / "index.html").read_text()
         self.assertIn('id="tex-site-exercise-sheets"', landing)
-        self.assertIn("Problem TEN 2.1.1", landing)
+        self.assertIn('[["pr:one","Problem 1.1.1"]]', landing)
         self.assertEqual(len(ExercisePage(self.root / "goal.html").sheet_links), 2)
         rebuilt = self.call(CLI, "build", "--previous", "", "--since", "HEAD", "--force", FIRST)
         self.assertIn("Org files to build: goal.org", rebuilt)

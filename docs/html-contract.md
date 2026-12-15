@@ -33,7 +33,9 @@ below apply after the core converter and its hooks have run.
   number.  Unlabeled headings keep Pandoc's numbering unless
   [`html.numberUnlabeled`](config.md#html) is enabled and the converter
   can infer their counter.  Inferred numbers appear only in the visible
-  heading.  `data-tex-number` is reserved for aux numbers.
+  heading.  `data-tex-number` is reserved for aux numbers.  With
+  [area labels](modules.md#area-labels), these are the numbers the sheet
+  prints, without the code of its own area.
 - Math spans use Pandoc's `math inline` and `math display` classes.
   A labeled display row uses its explicit TeX tag if present, or a tag
   derived from its aux number.  Multiple labels on one row share the

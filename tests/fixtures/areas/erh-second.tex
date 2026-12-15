@@ -1,0 +1,33 @@
+\documentclass{article}
+\usepackage{amsmath,amsthm}
+\usepackage{xr-hyper}
+\usepackage{hyperref}
+\externaldocument[e1-]{erh-first}
+\externaldocument[t1-]{ten-first}
+\externaldocument[w1-]{warm-up}
+\newcounter{chap}
+\input{chapters}\chapnumber{\jobname}
+\renewcommand{\thesection}{\thechap.\arabic{section}}
+\numberwithin{equation}{section}
+\newtheorem{problem}{Problem}[section]
+\title{Second}
+\begin{document}
+\maketitle
+\refstepcounter{chap}\label{chap}
+\section{Second heading}\label{sec:start}
+\begin{problem}\label{pr:start}
+Show that
+\begin{equation}\label{eq:start}
+1 + 1 = 2.
+\end{equation}
+\end{problem}
+Same area: Problem~\ref{e1-pr:start} and Chapter~\ref{e1-chap}.
+
+Other area: Problem~\ref{t1-pr:start}.
+
+Other area: Section~\ref{t1-sec:start} and equation~\eqref{t1-eq:start}.
+
+Other area: Chapter~\ref{t1-chap}.
+
+Named: Problem~\ref{w1-pr:start} and Chapter~\ref{w1-chap}.
+\end{document}

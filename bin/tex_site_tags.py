@@ -14,7 +14,7 @@ import tempfile
 import unicodedata
 from urllib.parse import quote
 
-from tex_site_chapters import DENOTE_ID
+from tex_site_chapters import DENOTE_ID, area_number, aux_area
 from tex_site_collection import read_collection, site_path
 from tex_site_config import MODULES
 
@@ -279,15 +279,18 @@ def items(tex, environments):
 
 
 def aux_numbers(path):
-    """Read the first field of each balanced \\newlabel record."""
+    """Read the first field of each balanced \\newlabel record.
+    Area numbers read as they print in the note itself."""
     out = {}
-    for line in read_text(path).splitlines():
+    text = read_text(path)
+    area = aux_area(text)
+    for line in text.splitlines():
         if line.startswith(r"\newlabel{"):
             end = balanced(line, len(r"\newlabel"))
             if end and line.startswith("{{", end):
                 number_end = balanced(line, end + 1)
                 if number_end:
-                    out[line[len(r"\newlabel{"):end - 1]] = line[end + 2:number_end - 1]
+                    out[line[len(r"\newlabel{"):end - 1]] = area_number(line[end + 2:number_end - 1], area)
     return out
 
 

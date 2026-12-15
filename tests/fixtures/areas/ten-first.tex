@@ -1,0 +1,23 @@
+\documentclass{article}
+\usepackage{amsmath,amsthm}
+\usepackage{xr-hyper}
+\usepackage{hyperref}
+\externaldocument[e2-]{erh-second}
+\newcounter{chap}
+\input{chapters}\chapnumber{\jobname}
+\renewcommand{\thesection}{\thechap.\arabic{section}}
+\numberwithin{equation}{section}
+\newtheorem{problem}{Problem}[section]
+\title{Tensor}
+\begin{document}
+\maketitle
+\refstepcounter{chap}\label{chap}
+\section{Tensor heading}\label{sec:start}
+\begin{problem}\label{pr:start}
+Show that
+\begin{equation}\label{eq:start}
+1 + 1 = 2.
+\end{equation}
+\end{problem}
+Back: Problem~\ref{e2-pr:start} and Chapter~\ref{e2-chap}.
+\end{document}
