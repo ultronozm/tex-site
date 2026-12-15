@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.11.0 (2026-12-16)
 
 - Publish several collection PDFs with `modules.chapters.books`.  Give each
   book its own Org index, cover and download link.  Incremental builds
