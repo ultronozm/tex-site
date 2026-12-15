@@ -1,5 +1,6 @@
 """Assemble collection books and supply their Org macros."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from hashlib import sha256
@@ -26,6 +27,9 @@ TEX_SPECIALS = str.maketrans({
     **{char: "\\" + char for char in "&%#_{}$"},
     "\\": r"\textbackslash{}", "^": r"\textasciicircum{}", "~": r"\textasciitilde{}",
 })
+# pdfTeX writes these uncompressed in the document information and trailer.
+PDF_STAMPS = re.compile(rb"/(?:CreationDate|ModDate)\s*\(D:[^)]*\)"
+                        rb"|/ID\s*\[\s*<[0-9A-Fa-f]*>\s*<[0-9A-Fa-f]*>\s*\]")
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August",
           "September", "October", "November", "December")
 
@@ -240,15 +244,19 @@ def book_dates(root):
 
 
 def book_signature(pdfs, *settings):
-    """Fingerprint the ordered inputs, excluding the build date and revision."""
+    """Fingerprint the ordered inputs, excluding the build date and revision.
+
+    A sheet PDF counts as unchanged if it differs only in the creation and
+    modification dates and file identifier that pdfTeX writes on every run.
+    """
     fingerprint = sha256(TEMPLATE.read_bytes())
     fingerprint.update(json.dumps(settings).encode())
     for pdf in pdfs:
-        fingerprint.update(sha256(pdf.read_bytes()).digest())
+        fingerprint.update(sha256(PDF_STAMPS.sub(b"", pdf.read_bytes())).digest())
     return fingerprint.hexdigest()
 
 
-def build_book(root, site, documents, options, numbers, previous, footer, timeout):
+def build_book(root, site, documents, options, numbers, previous, footer, timeout, report=print):
     """Assemble one PDF atomically, or reuse its recorded page count."""
     index = Path(options["index"])
     target = book_output(options)
@@ -283,7 +291,7 @@ def build_book(root, site, documents, options, numbers, previous, footer, timeou
         pages = previous.get("pages")
         if (previous.get("sha256") == signature and output.is_file()
                 and type(pages) is int and pages > 0):
-            print(f"chapters book: {len(entries)} sheets, {pages} pages; reused {target}")
+            report(f"chapters book: {len(entries)} sheets, {pages} pages; reused {target}")
             return previous
 
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -317,12 +325,16 @@ def build_book(root, site, documents, options, numbers, previous, footer, timeou
             raise BookError("pdflatex did not report the book's page count")
         pages = int(match[1])
         (directory / "book.pdf").replace(output)
-    print(f"chapters book: {len(entries)} sheets, {pages} pages; wrote {target}")
+    report(f"chapters book: {len(entries)} sheets, {pages} pages; wrote {target}")
     return {"sha256": signature, "pages": pages}
 
 
-def publish_books(root, config, documents, previous, macros, timeout, problems):
-    """Publish each book independently and supply empty macros for failures."""
+def publish_books(root, config, documents, previous, macros, timeout, problems, jobs=1):
+    """Publish each book independently and supply empty macros for failures.
+
+    Up to JOBS books are assembled at once; their messages keep the
+    configured order.
+    """
     chapters = config["modules"]["chapters"]
     site = config.get("site", {})
     built, updated, revision = book_dates(root)
@@ -332,17 +344,31 @@ def publish_books(root, config, documents, previous, macros, timeout, problems):
     if named:
         index = Path(chapters.get("index", "index.org"))
         numbers = {entry.stem: entry.number for entry in read_collection(root, index, documents)}
-    published = {}
-    for options in configured_books(chapters):
+    books = configured_books(chapters)
+
+    def assemble(options):
+        messages = []
         target = book_output(options)
-        suffix = "-" + book_name(options) if named else ""
         # The legacy book always prints the current build date and revision.
         cached = previous.get(target, {}) if named else None
-        pages = None
         try:
             footer = cover_footer(site, options, built, revision)
-            record = build_book(root, site, documents, options, numbers, cached, footer, timeout)
+            record = build_book(root, site, documents, options, numbers, cached, footer, timeout,
+                                report=messages.append)
         except (OSError, UnicodeError, CollectionError, BookError) as error:
+            return None, error, messages
+        return record, None, messages
+
+    with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(books)))) as executor:
+        results = list(executor.map(assemble, books))
+    published = {}
+    for options, (record, error, messages) in zip(books, results):
+        target = book_output(options)
+        suffix = "-" + book_name(options) if named else ""
+        for message in messages:
+            print(message)
+        pages = None
+        if error is not None:
             problems.append(f"Chapters book failed: {target}: {error}")
             if target in previous:
                 (root / target).unlink(missing_ok=True)

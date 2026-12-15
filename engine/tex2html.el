@@ -1439,18 +1439,25 @@ Math ($...$) is left intact for MathJax to render client-side."
             (push (match-string 1) labels)))))
     labels))
 
+(defvar tex2html--document-labels nil
+  "Hash table from TeX file to its labels, while a link check runs.")
+
 (defun tex2html--labels-for-document (tex-file)
   "Return a hash table of labels known for TEX-FILE.
 Labels are read from both source and the corresponding aux file when
-available."
-  (let ((labels (make-hash-table :test 'equal))
-        (aux-file (concat (file-name-sans-extension tex-file) ".aux")))
-    (dolist (label (tex2html--source-labels tex-file))
-      (puthash label t labels))
-    (when (file-exists-p aux-file)
-      (dolist (label (tex2html--hash-keys (tex2html-label-number-hash-table aux-file)))
-        (puthash label t labels)))
-    labels))
+available.  During a link check, the table is shared: do not modify it."
+  (or (and tex2html--document-labels
+           (gethash tex-file tex2html--document-labels))
+      (let ((labels (make-hash-table :test 'equal))
+            (aux-file (concat (file-name-sans-extension tex-file) ".aux")))
+        (dolist (label (tex2html--source-labels tex-file))
+          (puthash label t labels))
+        (when (file-exists-p aux-file)
+          (dolist (label (tex2html--hash-keys (tex2html-label-number-hash-table aux-file)))
+            (puthash label t labels)))
+        (when tex2html--document-labels
+          (puthash tex-file labels tex2html--document-labels))
+        labels)))
 
 (defun tex2html--external-documents-in-file (tex-file)
   "Return external-document plists declared in TEX-FILE."
@@ -1483,9 +1490,12 @@ Each plist contains `:file', `:line', `:command', and `:label'."
 (defun tex2html-link-check-issues (&optional directory)
   "Return a list of TeX cross-reference issues in DIRECTORY."
   (let ((default-directory (or directory default-directory))
+        ;; Each note's labels are read once, however many notes import it.
+        (tex2html--document-labels (make-hash-table :test 'equal))
         issues)
     (dolist (tex-file (tex2html-buildable-tex-files default-directory))
-      (let* ((available-labels (tex2html--labels-for-document tex-file))
+      (let* ((available-labels (copy-hash-table
+                                (tex2html--labels-for-document tex-file)))
              (aux-file (concat (file-name-sans-extension tex-file) ".aux")))
         (unless (file-exists-p aux-file)
           (push (format "%s: missing own aux file %s" tex-file aux-file)
