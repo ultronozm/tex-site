@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.12.1 (2026-12-16)
 
 - A note that cites area numbers through `xr-hyper` without loading
   `chapters.tex` compiles again and prints them in full, as in “Problem
