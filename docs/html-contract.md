@@ -154,4 +154,7 @@ The rest of the keys are informative.
 | `exerciseContexts` | Generated feedback context filenames carried forward with their sheets. |
 | `exerciseAliasesSha256` | Hash of the configured alias TSV, or `null` with aliases disabled. |
 | `exerciseAliasRows` | Parsed alias rows when aliases are enabled, for detecting new or edited rows. |
+| `chapterBook` | Generated PDF path for the single `chapters.book` option. |
+| `chapterBooks` | Generated PDF paths mapped to input hashes and page counts for `chapters.books`. |
+| `bookMacrosSha256` | Hash of the named book macros supplied to Org exports. |
 | `failedDocuments` | Sorted filenames for note or per-note hook failures. |

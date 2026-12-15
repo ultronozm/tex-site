@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Publish several collection PDFs with `modules.chapters.books`.  Give each
+  book its own Org index, cover and download link.  Incremental builds
+  reuse unchanged books and their page counts.
 - Give chapter groups independent numbering with the Org property
   `LABEL_PREFIX`.  Labels such as `TEN 3` carry through to HTML and PDFs.
 - Merge same-origin exercise progress with `modules.exercises.importFrom`

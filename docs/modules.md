@@ -726,10 +726,65 @@ you can supply fallback definitions in the index or in an Org include.
 If the book build fails, the index still gets the update date and the
 book link and count render empty.
 
-The book runs after sheet conversion and before `build.after`.  The PDF
+The book runs after TeX conversion and before Org export and `build.after`.  The PDF
 is included in previews and deploys automatically.  The build records the
 generated path and removes the previously generated PDF when the book is
 disabled, renamed, or fails to build.
+
+#### Several books
+
+Use `modules.chapters.books` in place of `book` to publish a PDF for
+each reading list.  Keep the full catalogue in `modules.chapters.index`
+for chapter numbering.  Each book requires an Org `index` within the site
+and a distinct PDF `output`.  It accepts all the cover and link options
+above.  Its own index and includes supply the title, opening, Parts,
+front links and sheet order.  Sheets that also appear in the catalogue
+keep their catalogue numbers.  For example, the second book can start
+with Chapter 12.  A sheet can appear in more than one book.
+
+```json
+{
+  "modules": {
+    "chapters": {
+      "index": "all.org",
+      "books": [
+        {
+          "name": "intro",
+          "index": "intro.org",
+          "output": "downloads/introduction.pdf",
+          "title": "An introduction",
+          "frontLinks": ["Overview"],
+          "linkText": "Download the introduction"
+        },
+        {
+          "index": "topics.org",
+          "output": "topics.pdf",
+          "linkText": "Download the selected topics"
+        }
+      ]
+    }
+  }
+}
+```
+
+With this configuration, put `{{{book-link-intro}}}` on the introduction
+page and `{{{book-link-topics}}}` on the topics page.  Both macros work
+on any Org note or the site index, including in shared Org files.
+Use `{{{book-pages-intro}}}` for just the page count and `{{{updated}}}`
+for the source date.  The macro suffix is the book's `name`, which
+defaults to the output filename without its directory and final `.pdf`.
+Names must be unique ignoring case and use only ASCII letters, digits,
+underscores and hyphens.  Define the same named macros in your fallback
+file if you also export outside tex-site.
+
+The build reuses each PDF and its page count while its sheet PDFs,
+order, contents entries, cover settings and template stay the same.
+A reused book keeps its original build date and revision.  A missing PDF
+is regenerated.  If one book fails, its macros expand to empty text and
+the other books remain available.  When removing a book, remove its
+macro calls or provide fallback definitions.
+
+#### Local requirements
 
 Local builds use `pdflatex` with `pdfpages` (which pulls in `eso-pic`
 and `pdflscape` on TeX Live), `hyperref`, `amsmath`, and `amsfonts`.

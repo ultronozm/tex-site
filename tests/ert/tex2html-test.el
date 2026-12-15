@@ -643,6 +643,18 @@
       (tex2html-make-index)
       (should-not (string-search "tex-site-config" (tex2html-test--read "index.html"))))))
 
+(ert-deftest tex2html-org-note-book-macros-override-included-fallbacks ()
+  (tex2html-test--in-content-root
+    (let ((source "#+INCLUDE: \"fallback.org\"\n\n{{{book-link-notes}}}\n"))
+      (tex2html-test--write "guide.org" source)
+      (tex2html-test--write "fallback.org" "#+MACRO: book-link-notes offline\n")
+      (tex2html-test--write "generated.org" "#+MACRO: book-link-notes [[file:notes.pdf][Notes]]\n")
+      (tex2html-convert-org-file "guide.org" nil nil (expand-file-name "generated.org"))
+      (should (string-search "href=\"notes.pdf\">Notes</a>" (tex2html-test--read "guide.html")))
+      (should (equal source (tex2html-test--read "guide.org")))
+      (tex2html-convert-org-file "guide.org")
+      (should (string-search "offline" (tex2html-test--read "guide.html"))))))
+
 (ert-deftest tex2html-v1-index-and-org-from-content-root ()
   (tex2html-test--in-content-root
     (should (zerop (call-process "git" nil nil nil "init" "-q")))

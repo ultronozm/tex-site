@@ -1184,8 +1184,9 @@ OUT-DIR and OUT-FILENAME override the default HTML file location."
         (tex2html-exercises-index-annotate)
         (tex2html--inject-module-assets config manifests)))))
 
-(defun tex2html-convert-org-file (&optional filename out-dir out-filename)
-  "Export an Org note FILENAME to HTML and apply site postprocessing."
+(defun tex2html-convert-org-file (&optional filename out-dir out-filename macro-file)
+  "Export an Org note FILENAME to HTML and apply site postprocessing.
+Prepend MACRO-FILE to Org's temporary export copy when supplied."
   (interactive)
   (unless filename
     (setq filename (or (buffer-file-name (buffer-base-buffer))
@@ -1203,7 +1204,13 @@ OUT-DIR and OUT-FILENAME override the default HTML file location."
          (default-directory (file-name-directory source))
          (org-html-validation-link nil))
     (with-current-buffer (find-file-noselect source)
-      (org-export-to-file 'html output-file nil nil nil nil nil))
+      (let ((org-export-before-processing-hook org-export-before-processing-hook))
+        (when macro-file
+          (push (lambda (_backend)
+                  (goto-char (point-min))
+                  (insert-file-contents macro-file))
+                org-export-before-processing-hook))
+        (org-export-to-file 'html output-file nil nil nil nil nil)))
     (with-temp-buffer
       (insert-file-contents output-file)
       (tex2html-add-style-to-html-head)

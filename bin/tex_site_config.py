@@ -8,7 +8,7 @@ import sys
 import uuid
 from urllib.parse import urlsplit
 
-from tex_site_book import validate_book
+from tex_site_book import validate_books
 from tex_site_search import valid_search_output
 
 
@@ -153,10 +153,9 @@ def validate_site_settings(config, root, errors):
     validate_overrides(modules.get("comments", {}), "config.json.modules.comments", errors)
     if modules.get("comments", {}).get("transport", "script") not in {"script", "iframe"}:
         errors.append("config.json.modules.comments.transport: expected script or iframe")
-    book = config.get("modules", {}).get("chapters", {}).get("book")
-    if book is not None:
+    if "chapters" in modules:
         packages = config.get("latex", {}).get("texlive", {}).get("packages", TEXLIVE_PACKAGES)
-        validate_book(book, set(packages), errors)
+        validate_books(modules["chapters"], set(packages), errors)
     if "search" in config.get("modules", {}):
         validate_search(config["modules"]["search"], errors)
 
