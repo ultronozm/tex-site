@@ -1432,7 +1432,7 @@ test("placed Continue uses the latest active edit in the linked set or the full 
     web.route = async request => {
       const response = await route(request);
       if (request.url !== root + "index.html") return response;
-      const listing = [["second", "L2 bounds", [["other"]], [["pr:new", "Problem TEN 3.2.1"]]]];
+      const listing = [["second", "L2 bounds, revisited", [["other"]], [["pr:new", "Problem TEN 3.2.1"]]]];
       const body = (await response.text()).replace('<div id="content">',
         `<div id="content"><p data-exercises-continue="${scope}" hidden></p>` +
         (scope === "all" ? `<script type="application/json" id="tex-site-exercise-sheets">${JSON.stringify(listing)}</script>` : ""));
@@ -1456,7 +1456,13 @@ test("placed Continue uses the latest active edit in the linked set or the full 
       assert.match(await browser.text(".progress-orphans summary"), /^1 solution /);
       await browser.click("[data-export-solutions]");
       const {contents} = await browser.evaluate("downloads.at(-1)");
-      assert.match(contents, /L2 bounds, Problem TEN 3.2.1/);
+      assert.match(contents, /L2 bounds, revisited, Problem TEN 3.2.1/);
+      await seed(browser, {
+        [lastVisitKey]: JSON.stringify({path: new URL("second.html", root).pathname,
+          id: "pr:new", label: "Problem TEN 3.2.1", time: 60}),
+      });
+      await browser.go(root + "index.html", ".reading-continue a");
+      assert.equal(await browser.text(".reading-continue a"), "L2 bounds, revisited, Problem TEN 3.2.1");
     }
     if (scope === "links") {
       await browser.go(root + "sheet.html#pr:three", mark(2));

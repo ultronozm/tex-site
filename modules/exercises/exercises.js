@@ -1415,7 +1415,7 @@
       link.textContent = chapter;
       if (visit.id && visit.label) {
         link.hash = encodeURIComponent(visit.id);
-        link.textContent = `${chapter.split(",")[0]}, ${visit.label}`;
+        link.textContent = `${listing ? chapter : chapter.split(",")[0]}, ${visit.label}`;
       }
     };
     renderers.push(update);
