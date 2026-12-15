@@ -111,8 +111,10 @@ notes' aux contents stabilize, or three cross-reference passes have run.
 If a TeX note still fails, the build restores its previous PDF and HTML
 if available, or removes those generated outputs if there are no previous
 copies.  It deletes the aux file after the final failed attempt.  The
-build exports Org notes after TeX and restores previous HTML for failed
-exports when available.
+build assembles [collection PDFs](modules.md#collection-pdf) from the
+available sheets before exporting Org notes.  When the named book macros
+change, it exports all eligible Org notes to refresh links and page counts.
+It restores previous HTML for failed exports when available.
 
 ### Finish and check
 

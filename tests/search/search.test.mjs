@@ -25,6 +25,7 @@ test("search stays on the project origin under CSP and keeps the workbook index 
       ["2", "other.html#thm:two", "Theorem 2", "The quadratic residue identity in the body."],
       ["1", "sheet.html#sec:one", "Quadratic residues", ""],
       ["1", "sheet.html#pr:three", "Problem 3", "Compute the quadratic residue for an odd prime."],
+      ["TEN 3", "area.html#pr:one", "Problem TEN 3.2.1", "Tensors."],
     ],
     macros: {},
   };
@@ -70,6 +71,9 @@ test("search stays on the project origin under CSP and keeps the workbook index 
   assert.equal(await page.text(status), "");
   await page.fill(input, "no such phrase");
   await until(async () => await page.text(status) === "No results.", "Empty results did not render");
+  await page.fill(input, "tensors");
+  await until(() => page.text(topResult), "Area result did not render");
+  assert.equal(await page.text(topResult), "Chapter TEN 3 · Problem TEN 3.2.1");
 
   assert.equal(requests.filter(url => url === root + options.output).length, 1);
   assert.ok(requests.every(url => url.startsWith(root)), requests.join("\n"));

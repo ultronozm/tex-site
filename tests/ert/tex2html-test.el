@@ -522,6 +522,54 @@
             (should (< module css))
           (should-not module))))))
 
+(ert-deftest tex2html-area-title-and-preview-share-the-standalone-number ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+      "{\"modules\":{\"chapters\":{\"output\":\"numbers.tex\"},\"reference-previews\":{}}}")
+    (tex2html-test--write "numbers.tex" "\\chapters@set{note}{TEN S1}% note\n")
+    (let ((body "<h1 class=\"title\">Results</h1><h1 id=\"s\">Main</h1>")
+          (aux "\\newlabel{chap}{{TEN S1}{1}}\n\\newlabel{s}{{TEN S1.2}{1}}\n"))
+      (with-temp-buffer
+        (insert (tex2html-test--page "note.tex" body aux))
+        (should (= 1 (how-many "tex-site:chapter" (point-min) (point-max))))
+        (should (string-search "TEN S1. Results" (buffer-string)))
+        (should (string-search "§TEN S1.2. Main" (buffer-string))))
+      (should-not (string-search "TEN S1" (tex2html-test--page "other.tex" body))))))
+
+(ert-deftest tex2html-area-title-keeps-existing-labels ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json" "{\"modules\":{\"chapters\":{}}}")
+    (tex2html-test--write "chapters.tex" "\\chapters@set{note}{TEN S1}% note\n")
+    (tex2html-test--write "note.tex" "")
+    (tex2html-test--write "note.aux" "")
+    (tex2html-test--write "note.html"
+      (concat "<html><head><title>TEN S1. Results</title><style></style></head>"
+              "<body><h1 class=\"title\">Chapter TEN S1. Results</h1></body></html>"))
+    (tex2html-postprocess-file "note.html" "note.tex")
+    (let ((page (tex2html-test--read "note.html")))
+      (should (string-search "<title>TEN S1. Results</title>" page))
+      (should (string-search "<h1 class=\"title\">Chapter TEN S1. Results</h1>" page)))))
+
+(ert-deftest tex2html-routes-discussions-by-the-first-matching-basename ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+      (concat "{\"modules\":{\"comments\":{\"repo\":\"a/new\",\"overrides\":["
+              "{\"documents\":[\"old-*.tex\"],\"repo\":\"b/old\",\"pageTerm\":\"old/{stem}\"},"
+              "{\"documents\":[\"old-a.tex\"],\"repo\":\"later/match\"}]},"
+              "\"exercises\":{\"documents\":[\"*\"],\"shared\":{\"repo\":\"a/new\",\"overrides\":["
+              "{\"documents\":[\"old-?.tex\"],\"repo\":\"c/old\",\"termPrefix\":\"old\"}]}}}}"))
+    (dolist (name '("old-a.tex" "Old-a.tex"))
+      (let* ((old (equal name "old-a.tex"))
+             (modules (gethash "modules" (tex2html-test--page-config (tex2html-test--page name ""))))
+             (comments (gethash "comments" modules))
+             (shared (gethash "shared" (gethash "exercises" modules))))
+        (should (equal (gethash "repo" comments) (if old "b/old" "a/new")))
+        (should (equal (gethash "repo" shared) (if old "c/old" "a/new")))
+        (should (equal (gethash "pageTerm" comments) (and old "old/{stem}")))
+        (should (equal (gethash "termPrefix" shared) (and old "old")))
+        (should-not (gethash "overrides" comments))
+        (should-not (gethash "overrides" shared))))))
+
 (ert-deftest tex2html-reference-previews-publish-the-aux-chapter-number ()
   (tex2html-test--in-content-root
     (tex2html-test--write "config.json"
@@ -594,6 +642,18 @@
       (tex2html-test--write "config.json" "{}")
       (tex2html-make-index)
       (should-not (string-search "tex-site-config" (tex2html-test--read "index.html"))))))
+
+(ert-deftest tex2html-org-note-book-macros-override-included-fallbacks ()
+  (tex2html-test--in-content-root
+    (let ((source "#+INCLUDE: \"fallback.org\"\n\n{{{book-link-notes}}}\n"))
+      (tex2html-test--write "guide.org" source)
+      (tex2html-test--write "fallback.org" "#+MACRO: book-link-notes offline\n")
+      (tex2html-test--write "generated.org" "#+MACRO: book-link-notes [[file:notes.pdf][Notes]]\n")
+      (tex2html-convert-org-file "guide.org" nil nil (expand-file-name "generated.org"))
+      (should (string-search "href=\"notes.pdf\">Notes</a>" (tex2html-test--read "guide.html")))
+      (should (equal source (tex2html-test--read "guide.org")))
+      (tex2html-convert-org-file "guide.org")
+      (should (string-search "offline" (tex2html-test--read "guide.html"))))))
 
 (ert-deftest tex2html-v1-index-and-org-from-content-root ()
   (tex2html-test--in-content-root
@@ -675,6 +735,27 @@
         (should (= (how-many "data-sheet-progress=\"" (point-min) (point-max)) 3))
         (should-not (re-search-forward "<a href=\"other.html\"[^>]*data-sheet-progress" nil t))
         (should (re-search-forward "data-sheet-progress=\"\\[\\[&quot;ABCD&quot;,&quot;old&quot;\\]\\]\"" nil t))))))
+
+(ert-deftest tex2html-exercises-org-progress-page-needs-no-index-or-panel ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+      (concat "{\"modules\":{\"exercises\":{\"documents\":[\"*.tex\"],"
+              "\"reviewLabels\":[\"review\"],\"progressPages\":[\"goal*.org\"]}}}"))
+    (tex2html-test--write "sheet.html"
+      (concat "<meta name=\"tex-site:source\" content=\"sheet.tex\">"
+              "<div id=\"review\" data-progress-ids=\"[&quot;TAG&quot;]\">"
+              "<p><strong>Problem TEN 2.1</strong></p></div>"))
+    (dolist (stem '("goal" "other"))
+      (tex2html-test--write (concat stem ".org") "- [[file:sheet.html][TEN 2. Sheet]]\n")
+      (tex2html-convert-org-file (expand-file-name (concat stem ".org"))))
+    (let* ((html (tex2html-test--read "goal.html"))
+           (options (gethash "exercises" (gethash "modules" (tex2html-test--page-config html)))))
+      (should (string-search "data-sheet-progress" html))
+      (should (string-search "tex-site:review-problems" html))
+      (should (string-search "tex-site/exercises/exercises.js" html))
+      (should (string-search "\"indexPanel\":false" html))
+      (should (equal (gethash "documents" options) ["*.tex"]))
+      (should-not (string-search "tex-site/exercises/" (tex2html-test--read "other.html"))))))
 
 (ert-deftest tex2html-exercises-index-selects-chapter-and-explicit-links ()
   (tex2html-test--in-content-root

@@ -159,18 +159,16 @@ Cache the progress data read from note pages in SHEETS."
               "\" data-sheet-problems=\"" (xml-escape-string (json-encode (cdr sheet))) "\"")
       (forward-char))))
 
-(defun tex2html-exercises--index-review (linked-sheets)
+(defun tex2html-exercises--index-review (linked-sheets listing)
   "Publish review labels and their progress IDs for the index.
-Use listing entries for the paginated index and include LINKED-SHEETS."
+Use LISTING entries for the paginated index and include LINKED-SHEETS."
   (when-let* ((options (gethash "exercises" tex2html-active-modules))
               (patterns (tex2html-exercises--review-patterns options)))
     (let ((sheets (delq nil (hash-table-values linked-sheets)))
           reviews)
-      (with-temp-buffer
-        (insert-file-contents "listing.json")
-        (seq-doseq (entry (json-parse-buffer))
-          (when-let* ((progress (gethash "sheetProgress" entry)))
-            (push (cons progress (gethash "sheetProblems" entry)) sheets))))
+      (seq-doseq (entry listing)
+        (when-let* ((progress (gethash "sheetProgress" entry)))
+          (push (cons progress (gethash "sheetProblems" entry)) sheets)))
       (dolist (sheet sheets)
         (cl-loop for ids across (car sheet)
                  for problem across (cdr sheet)
@@ -214,7 +212,27 @@ Use listing entries for the paginated index and include LINKED-SHEETS."
                              (member "tex-site-exercises-index-link"
                                      (split-string (or (tex2html-html-attribute "class" tag) "")))))
                 (tex2html-exercises--index-link-attributes page sheets))))))))
-    (tex2html-exercises--index-review sheets)))
+    (goto-char (point-min))
+    (let* ((all (and (not tex2html-source-file)
+                     (re-search-forward (tex2html--html-attribute-regexp "data-exercises-continue") nil t)
+                     (equal (or (match-string 2) (match-string 3)) "all")))
+           (listing (when (and (not tex2html-source-file)
+                               (or all (gethash "reviewLabels" (gethash "exercises" tex2html-active-modules))))
+                      (with-temp-buffer
+                        (insert-file-contents "listing.json")
+                        (json-parse-buffer)))))
+      (when all
+        ;; A landing page can omit every sheet link.  Its progress panel
+        ;; still needs the entire collection for exports and orphan checks.
+        (tex2html-insert-head
+         "<script type=\"application/json\" id=\"tex-site-exercise-sheets\">"
+         (tex2html--script-json
+          (vconcat (cl-loop for entry across listing
+                            for ids = (gethash "sheetProgress" entry)
+                            when ids collect (vector (gethash "file" entry) (gethash "title" entry)
+                                                     ids (gethash "sheetProblems" entry)))))
+         "</script>\n"))
+      (tex2html-exercises--index-review sheets listing))))
 
 (when (and tex2html-active-modules (not tex2html-source-file))
   (add-hook 'tex2html-index-listing-entry-functions #'tex2html-exercises--listing-entry)

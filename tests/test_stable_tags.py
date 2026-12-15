@@ -66,6 +66,55 @@ class StableTags(unittest.TestCase):
     def write(self, name, text):
         (self.root / name).write_text(text, encoding="utf-8")
 
+    def test_area_labels_in_built_sheets_search_tags_and_goal_pages(self):
+        stem = Path(FIRST).stem
+        self.config["modules"].update({
+            "chapters": {"index": "goal.org", "book": {}},
+            "reference-previews": {},
+            "search": {"chapterMeta": "tex-site:chapter"},
+            "exercises": {"documents": ["*"], "progressPages": ["goal.org"], "indexLinks": "chapters"},
+        })
+        self.write("config.json", json.dumps(self.config))
+        self.write("index.org", '#+TITLE: All\n#+HTML: <p data-exercises-continue="all" hidden></p>\n')
+        self.write("goal.org", "#+TITLE: Goal\n* Part I\n:PROPERTIES:\n:LABEL_PREFIX: TEN\n:END:\n"
+                   f"- [[file:{stem}.html][One]]\n- [[file:other.html][Two]]\n")
+        for file in (FIRST, "other.tex"):
+            self.write(file, r"""\documentclass{article}
+\usepackage{hyperref}
+\newcounter{chap}\input{chapters}\chapnumber{\jobname}
+\renewcommand{\thesection}{\thechap.\arabic{section}}
+\newtheorem{problem}{Problem}[section]
+\title{Test sheet}
+\begin{document}
+\maketitle
+\section{Start}\label{sec:start}
+\begin{problem}\label{pr:one} Try it. \end{problem}
+See Problem~\ref{pr:one}.
+\end{document}
+""")
+        self.commit("Make a goal page")
+        self.call(CLI, "chapters", "update")
+        self.call(CLI, "tags", "assign")
+        self.commit("Assign chapter labels and tags")
+        self.call(CLI, "build", "--all", "--previous", "", "--strict")
+        page = (self.root / (stem + ".html")).read_text()
+        for text in ("<title>TEN 1. Test sheet</title>", 'class="title">TEN 1. Test sheet',
+                     'name="tex-site:chapter" content="TEN 1"', "§TEN 1.1. Start",
+                     "Problem TEN 1.1.1", 'data-reference="pr:one">TEN 1.1.1</a>'):
+            self.assertIn(text, page)
+        self.assertIn("{{TEN 1.1.1}", (self.root / (stem + ".aux")).read_text())
+        self.assertTrue((self.root / "book.pdf").is_file())
+        self.assertIn("Chapter TEN 1", (self.root / "tag/2222.html").read_text())
+        self.assertIn("Problem TEN 1.1.1", (self.root / "tags.html").read_text())
+        rows = json.loads((self.root / "search.json").read_text())["rows"]
+        self.assertIn(["TEN 1", stem + ".html#pr:one", "Problem TEN 1.1.1", "Try it."], rows)
+        landing = (self.root / "index.html").read_text()
+        self.assertIn('id="tex-site-exercise-sheets"', landing)
+        self.assertIn("Problem TEN 2.1.1", landing)
+        self.assertEqual(len(ExercisePage(self.root / "goal.html").sheet_links), 2)
+        rebuilt = self.call(CLI, "build", "--previous", "", "--since", "HEAD", "--force", FIRST)
+        self.assertIn("Org files to build: goal.org", rebuilt)
+
     def test_assignment_and_scope(self):
         before = self.registry.read_bytes()
         self.call(CLI, "tags", "check", "--strict", status=1)

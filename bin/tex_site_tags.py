@@ -629,7 +629,13 @@ def render(registry):
             page_head(f"Tag {tag}", True, extra) + body + '<p><a href="../tags.html">All tags</a></p>\n'
             "</body>\n</html>\n")
 
+    order = {stem: i for i, stem in enumerate(registry.collection)}
+    areas = any(" " in entry.number for entry in registry.collection.values())
+
     def position(row):
+        if areas:
+            stem = registry.files[row.sheet].stem
+            return (not front(row), order.get(stem, len(order)), stem, bool(row.label))
         number = chapters[row.sheet]
         return (not front(row), not number.isdigit(), int(number) if number.isdigit() else number,
                 bool(row.label))

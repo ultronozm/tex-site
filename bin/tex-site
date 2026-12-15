@@ -18,7 +18,7 @@ import sys
 import tempfile
 import unicodedata
 
-from tex_site_book import BookError, book_output, build_book, previous_book, removable_book
+from tex_site_book import book_output, configured_books, previous_books, publish_books, removable_book
 from tex_site_chapters import chapter_changes, chapters_output, stale_message, write_changes
 from tex_site_collection import CollectionError, site_path
 from tex_site_config import ConfigError, MODULES, read_config, warn
@@ -430,8 +430,9 @@ def hook(command, env):
     return run(["bash", "-eo", "pipefail", "-c", command], env=env).returncode == 0
 
 
-def emacs_eval(function, env, argument=None):
-    args = "" if argument is None else " " + json.dumps(str(argument), ensure_ascii=False)
+def emacs_eval(function, env, *arguments):
+    args = "".join(" nil" if arg is None else " " + json.dumps(str(arg), ensure_ascii=False)
+                   for arg in arguments)
     expression = f"({function}{args})"
     return run(["emacs", "--batch", "-l", ENGINE / "tex2html.el", "--eval", expression], env=env)
 
@@ -562,9 +563,10 @@ def build_tex(documents, settings, env, restore, failures, inputs, tracked, cont
         pending = list(xr_second_pass(succeeded))
 
 
-def build_org(documents, env, restore, failures):
+def build_org(documents, env, restore, failures, macros=None):
+    options = (None, None, macros) if macros else ()
     for name in documents:
-        if (emacs_eval("tex2html-convert-org-file", env, name).returncode == 0
+        if (emacs_eval("tex2html-convert-org-file", env, name, *options).returncode == 0
                 and Path(name).with_suffix(".html").is_file()):
             print(f"OK: {name}")
         else:
@@ -777,26 +779,31 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
         exercise_options = config["modules"]["exercises"]
         alias_documents = exercise_documents(documents | selected, exercise_options)
         selected.update(name for name in alias_documents if not Path(name).with_suffix(".html").is_file())
-    book = config.get("modules", {}).get("chapters", {}).get("book")
-    book_target = book_output(book) if book is not None else None
-    old_book = previous_book(previous)
-    if book_target or old_book:
+    chapters = config.get("modules", {}).get("chapters", {})
+    targets = {book_output(book) for book in configured_books(chapters)}
+    old_books = previous_books(previous)
+    if targets or old_books:
         note_pdfs = {Path(name).with_suffix(".pdf").as_posix()
                      for name in documents | selected if name.endswith(".tex")}
         book_protected = source_path_guard(tracked | note_pdfs)
-        if book_target and not removable_book(book_target, book_protected):
-            raise SiteError(f"chapters book: output conflicts with a site path: {book_target}")
-        if old_book and old_book != book_target and removable_book(old_book, book_protected):
-            old_book.unlink(missing_ok=True)
+        for target in targets:
+            if not removable_book(target, book_protected):
+                raise SiteError(f"chapters book: output conflicts with a site path: {target}")
+        for old in old_books.keys() - targets:
+            if removable_book(old, book_protected):
+                old.unlink(missing_ok=True)
     old_contexts = context_paths(previous)
     for path in old_contexts:
         name = path.with_suffix(".tex").name
         if name in documents and feedback_options(config, name) and not path.is_file():
             selected.add(name)
     tex = sorted(name for name in selected if name.endswith(".tex"))
-    org = sorted(name for name in selected if name.endswith(".org"))
+    # Counts and destinations depend on the built sheets, including carried pages.
+    progress_pages = config.get("modules", {}).get("exercises", {}).get("progressPages", [])
+    if progress_pages and (selected or previous.get("documents") != sorted(documents)):
+        selected.update(name for name in documents if name.endswith(".org")
+                        and any(fnmatchcase(name, pattern) for pattern in progress_pages))
     print(f"TeX files to build: {', '.join(tex) or '(none)'}", flush=True)
-    print(f"Org files to build: {', '.join(org) or '(none)'}", flush=True)
     failures = {}
     contexts = {path for path in old_contexts if path.with_suffix(".html").is_file()}
     built_contexts = set()
@@ -831,32 +838,33 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     for path in old_contexts | built_contexts:
         if path not in contexts and not protected(path) and not path.is_dir():
             path.unlink(missing_ok=True)
-    build_org(org, env, restore, failures)
-
+    index_env = env.copy()
+    chapter_pages = index_chapter_pages(config, documents)
+    if chapter_pages is not None:
+        index_env["TEX_SITE_EXERCISE_CHAPTER_PAGES"] = json.dumps(chapter_pages)
     problems = []
+    book_macros = None
+    if targets:
+        book_macros = temporary / "book-link.org"
+        identity.update(publish_books(Path.cwd(), config, documents, old_books, book_macros,
+                                      DOCUMENT_TIMEOUT, problems))
+        if "books" in chapters:
+            # A carried Org page can refer to any book, including via an include.
+            identity["bookMacrosSha256"] = digest(book_macros.read_bytes())
+            if previous.get("bookMacrosSha256") != identity["bookMacrosSha256"]:
+                selected.update(name for name in documents if name.endswith(".org"))
+    org = sorted(name for name in selected if name.endswith(".org"))
+    print(f"Org files to build: {', '.join(org) or '(none)'}", flush=True)
+    build_org(org, index_env, restore, failures, book_macros if "books" in chapters else None)
+
     default_css = copy_assets(config, previous)
     if tags is not None:
         identity["stableTagRows"] = tags.publish_build(old_tags, failures, protected)
-    book_macros = None
-    if book_target:
-        book_macros = temporary / "book-link.org"
-        try:
-            build_book(Path.cwd(), config, documents, book_target, book_macros, DOCUMENT_TIMEOUT)
-        except BookError as error:
-            problems.append(f"Chapters book failed: {error}")
-            if old_book == book_target and removable_book(book_target, book_protected):
-                book_target.unlink(missing_ok=True)
-        else:
-            identity["chapterBook"] = book_target.as_posix()
     # Search sees rebuilt and carried-forward sheets before site-wide hooks.
     identity.update(publish_search(Path.cwd(), documents, config.get("modules", {}).get("search"),
                                    protected, previous))
     for phase in ("after", "index", "final"):
         if phase == "index":
-            index_env = env.copy()
-            chapter_pages = index_chapter_pages(config, documents)
-            if chapter_pages is not None:
-                index_env["TEX_SITE_EXERCISE_CHAPTER_PAGES"] = json.dumps(chapter_pages)
             if not make_index(index_env, book_macros):
                 problems.append("Index generation failed.")
         else:

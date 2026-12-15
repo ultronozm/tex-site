@@ -303,6 +303,29 @@ class RepositoryTest(unittest.TestCase):
             ],
         )
 
+    def test_area_chapters_follow_parts_across_includes_and_keep_named_labels(self):
+        prefix = ":PROPERTIES:\n:CUSTOM_ID: part\n:LABEL_PREFIX: TEN\n:END:\n"
+        write("index.org", "- [[file:a.html][9. Start]]\n* First\n" + prefix +
+              '#+INCLUDE: "more.org"\n* Again\n' + prefix +
+              "- [[file:f.html][CMP 12. Moved]]\n* Other\n- [[file:g.html][W1. Warm-up]]\n"
+              "- [[file:h.html]]\n")
+        write("more.org", "- [[file:b.html][8. Text]]\n** Subheading\n"
+              "- [[file:c.html][S1. Side]]\n- [[file:d.html]]\n* Second\n" +
+              prefix.replace("TEN", "CMP") + "- [[file:e.html][Text]]\n")
+        docs = {f"{stem}.tex" for stem in "abcdefgh"}
+        changes = cli.chapter_changes(Path.cwd(), {}, docs)
+        self.assertIn(r"\chapters@set{f}{TEN 3}% f", changes[Path("chapters.tex")])
+        for path, contents in changes.items():
+            write(path, contents)
+        self.assertEqual(cli.chapter_changes(Path.cwd(), {}, docs), {})
+        entries = read_collection(Path.cwd(), Path("index.org"), docs)
+        self.assertEqual([entry.label for entry in entries],
+                         ["1. Start", "TEN 1. Text", "TEN S1. Side", "TEN 2. d",
+                          "CMP 1. Text", "TEN 3. Moved", "W1. Warm-up", "2. h"])
+        write("more.org", "* Bad\n" + prefix.replace("TEN", r"\oops"))
+        with self.assertRaisesRegex(CollectionError, "more.org:4: .*LABEL_PREFIX"):
+            cli.chapter_changes(Path.cwd(), {}, docs)
+
     def test_collection_reports_duplicate_entries_and_recursive_includes(self):
         write("index.org", '- [[file:a.html][S3. First]]\n#+INCLUDE: "other.org"\n')
         for line, message in (
@@ -535,6 +558,30 @@ class RepositoryTest(unittest.TestCase):
         config["modules"]["exercises"]["reviewLabels"] = []
         write("config.json", json.dumps(config))
         self.assertEqual(cli.read_config()[0], config)
+
+    def test_migration_options_validate_namespaces_and_discussion_routes(self):
+        settings = {"repo": "owner/site", "repoId": "repo", "category": "General", "categoryId": "id"}
+        route = dict(settings, documents=["old*.tex"])
+        comments = dict(settings, overrides=[dict(route, pageTerm="old/{stem}")])
+        shared = dict(settings, overrides=[dict(route, termPrefix="old")])
+        exercises = {"documents": ["*"], "shared": shared, "importFrom": ["old"], "progressPages": ["goal.org"]}
+        config = {"site": {"id": "merged"}, "modules": {"exercises": exercises, "comments": comments}}
+        write("config.json", json.dumps(config))
+        with patch.object(config_reader, "warn") as warning:
+            self.assertEqual(config_reader.read_config()[0], config)
+            warning.assert_not_called()
+        for obj, key, bad in (
+                (exercises, "importFrom", [[""], ["merged"], ["other:done"], "old"]),
+                (comments, "overrides", [{}, [False], [{}], [dict(route, documents=[])],
+                                         [dict(route, pageTerm="")], [dict(route, repo="invalid")]]),
+                (shared, "overrides", [[dict(route, termPrefix=" ")], [{"documents": ["*"], "repo": "a/b"}]])):
+            original = obj[key]
+            for value in bad:
+                obj[key] = value
+                write("config.json", json.dumps(config))
+                with self.subTest(value=value), self.assertRaisesRegex(cli.ConfigError, key):
+                    config_reader.read_config()
+            obj[key] = original
 
     def test_shared_solutions_validate_giscus_and_publish_the_frame_without_page_comments(self):
         shared = {"repo": "owner/workbook", "repoId": "repo-id",

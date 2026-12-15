@@ -85,6 +85,17 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(publish_search(self.root, docs, None, lambda _: False, state), {})
         self.assertFalse((self.root / "new.json").exists())
 
+    def test_area_chapters_sort_numerically_and_keep_statement_labels(self):
+        labels = ["TEN 10", "TEN 2", "CMP 1", "TEN S1"]
+        for i, label in enumerate(labels):
+            html(self.root, f"s{i}.html", block("problem", "p", f"Problem {label}.2.1", "Text"),
+                 f'<meta name="area" content="{label}">')
+        publish_search(self.root, {f"s{i}.tex" for i in range(len(labels))},
+                       {"chapterMeta": "area"}, lambda _: False, {})
+        rows = json.loads((self.root / "search.json").read_bytes())["rows"]
+        self.assertEqual([(chapter, label) for chapter, url, label, _ in rows if "#" in url],
+                         [(n, f"Problem {n}.2.1") for n in ("CMP 1", "TEN 2", "TEN 10", "TEN S1")])
+
     def test_options_and_output_protection(self):
         config = self.root / "config.json"
         for output in ("../escape.json", "sub/file.json", "https://example.net/data.json",

@@ -1013,16 +1013,32 @@ If the current buffer has no </head>, do nothing."
       (insert-file-contents file)
       (json-parse-buffer :null-object nil :false-object :json-false))))
 
+(defun tex2html--matches-document-p (patterns source)
+  "Whether any case-sensitive glob in PATTERNS matches SOURCE."
+  (let ((case-fold-search nil))
+    (seq-some (lambda (pattern)
+                (string-match-p (wildcard-to-regexp pattern) source))
+              patterns)))
+
 (defun tex2html--module-active-p (manifest options source)
   "Whether MANIFEST and its OPTIONS enable the module for SOURCE."
-  (let ((documents (gethash "documents" options 'absent))
-        (case-fold-search nil))
+  (let ((documents (gethash "documents" options 'absent)))
     (if (eq documents 'absent)
         (not (eq (gethash "requiresDocuments" manifest) t))
       (and (vectorp documents)
-           (seq-some (lambda (pattern)
-                       (string-match-p (wildcard-to-regexp pattern) source))
-                     documents)))))
+           (tex2html--matches-document-p documents source)))))
+
+(defun tex2html--discussion-options (options source)
+  "Resolve the first matching discussion override in OPTIONS for SOURCE."
+  (when-let* ((overrides (and options (gethash "overrides" options))))
+    (remhash "overrides" options)
+    (when-let* (source
+                (override (seq-find (lambda (item)
+                                      (tex2html--matches-document-p (gethash "documents" item) source))
+                                    overrides)))
+      (dolist (key '("repo" "repoId" "category" "categoryId" "termPrefix" "pageTerm"))
+        (when-let* ((value (gethash key override)))
+          (puthash key value options))))))
 
 (defun tex2html--module-manifests (config source)
   "Return manifests for SOURCE and record their active options from CONFIG.
@@ -1039,6 +1055,9 @@ If SOURCE is nil, select modules that opt into the index."
                          (and (not (eq (gethash "indexOnly" manifest) t))
                               (tex2html--module-active-p manifest options source))
                        (eq (gethash "index" manifest) t)))
+            (pcase name
+              ("comments" (tex2html--discussion-options options source))
+              ("exercises" (tex2html--discussion-options (gethash "shared" options) source)))
             (puthash name options tex2html-active-modules)
             (push (cons name manifest) manifests)))))
     (nreverse manifests)))
@@ -1147,8 +1166,27 @@ OUT-DIR and OUT-FILENAME override the default HTML file location."
         (error "Conversion failed (%s), see *tex2html output*" status)))
     output))
 
-(defun tex2html-convert-org-file (&optional filename out-dir out-filename)
-  "Export an Org note FILENAME to HTML and apply site postprocessing."
+(defun tex2html--org-progress (source)
+  "Annotate links on an Org progress page selected by SOURCE basename."
+  (let* ((config (tex2html--read-json-object tex2html-config-file))
+         (modules (and config (gethash "modules" config)))
+         (options (and modules (gethash "exercises" modules))))
+    (when (and options (tex2html--matches-document-p (gethash "progressPages" options) source))
+      (let* ((tex2html-source-file source)
+             (tex2html-active-modules (make-hash-table :test 'equal))
+             (manifests (list (cons "exercises" (tex2html--read-json-object
+                                                 (expand-file-name "exercises/module.json"
+                                                                   tex2html-modules-directory))))))
+        (puthash "indexPanel" :json-false options)
+        (remhash "shared" options)
+        (puthash "exercises" options tex2html-active-modules)
+        (tex2html--load-module-hooks manifests)
+        (tex2html-exercises-index-annotate)
+        (tex2html--inject-module-assets config manifests)))))
+
+(defun tex2html-convert-org-file (&optional filename out-dir out-filename macro-file)
+  "Export an Org note FILENAME to HTML and apply site postprocessing.
+Prepend MACRO-FILE to Org's temporary export copy when supplied."
   (interactive)
   (unless filename
     (setq filename (or (buffer-file-name (buffer-base-buffer))
@@ -1166,12 +1204,19 @@ OUT-DIR and OUT-FILENAME override the default HTML file location."
          (default-directory (file-name-directory source))
          (org-html-validation-link nil))
     (with-current-buffer (find-file-noselect source)
-      (org-export-to-file 'html output-file nil nil nil nil nil))
+      (let ((org-export-before-processing-hook org-export-before-processing-hook))
+        (when macro-file
+          (push (lambda (_backend)
+                  (goto-char (point-min))
+                  (insert-file-contents macro-file))
+                org-export-before-processing-hook))
+        (org-export-to-file 'html output-file nil nil nil nil nil)))
     (with-temp-buffer
       (insert-file-contents output-file)
       (tex2html-add-style-to-html-head)
       (tex2html-add-comment-script)
       (tex2html-add-org-links source)
+      (tex2html--org-progress (file-name-nondirectory source))
       (write-region nil nil output-file nil 'silent))))
 
 (defun tex2html-process-directory (&optional directory)

@@ -1,7 +1,10 @@
-"""Assemble the chapters book and supply its index macros."""
+"""Assemble collection books and supply their Org macros."""
 
+from dataclasses import replace
 from datetime import date, datetime, timezone
+from hashlib import sha256
 from html import escape
+import json
 import os
 from pathlib import Path
 import re
@@ -40,9 +43,27 @@ def valid_output(name):
             and name.split("/", 1)[0].lower() not in {"_site", "tex-site"})
 
 
-def previous_book(metadata):
-    name = metadata.get("chapterBook")
-    return Path(name) if valid_output(name) else None
+def book_name(options):
+    return options.get("name", book_output(options).stem)
+
+
+def configured_books(chapters):
+    """Use the catalogue as the reading list for the original single book."""
+    if "book" in chapters:
+        return [{**chapters["book"], "index": chapters.get("index", "index.org")}]
+    return chapters.get("books", [])
+
+
+def previous_books(metadata):
+    """Only recognize safe generated paths from either snapshot format."""
+    books = metadata.get("chapterBooks", {})
+    paths = {}
+    if isinstance(books, dict):
+        paths = {Path(key): value for key, value in books.items()
+                 if valid_output(key) and isinstance(value, dict)}
+    if valid_output(name := metadata.get("chapterBook")):
+        paths[Path(name)] = {}
+    return paths
 
 
 def removable_book(path, protected):
@@ -51,8 +72,7 @@ def removable_book(path, protected):
             and all(not parent.is_symlink() and not parent.is_file() for parent in path.parents))
 
 
-def validate_book(options, packages, errors):
-    location = "config.json.modules.chapters.book"
+def validate_book(options, location, errors):
     if not valid_output(options.get("output", "book.pdf")):
         errors.append(f"{location}.output: expected a site-relative .pdf path using letters, digits, '.', '_' or '-'")
     front_links = options.get("frontLinks", [])
@@ -76,13 +96,42 @@ def validate_book(options, packages, errors):
             valid = False
         if not valid:
             errors.append(f"{location}.{key}: expected an HTTP(S) URL without credentials")
+
+
+def validate_books(chapters, packages, errors):
+    location = "config.json.modules.chapters"
+    if "books" in chapters:
+        if "book" in chapters:
+            errors.append(f"{location}: choose either book or books")
+        names = set()
+        outputs = set()
+        for i, options in enumerate(chapters["books"]):
+            field = f"{location}.books[{i}]"
+            validate_book(options, field, errors)
+            index = Path(options.get("index", ""))
+            if index.is_absolute() or ".." in index.parts or index.suffix != ".org":
+                errors.append(f"{field}.index: expected a site-relative .org path")
+            target = book_output(options)
+            if "output" not in options or any(target == old or target in old.parents
+                                               or old in target.parents for old in outputs):
+                errors.append(f"{field}.output: expected a distinct PDF path")
+            outputs.add(target)
+            name = book_name(options)
+            if not re.fullmatch("[a-zA-Z0-9_-]+", name) or name.lower() in names:
+                errors.append(f"{field}.name: expected a unique name using letters, digits, '_' or '-'")
+            names.add(name.lower())
+    elif "book" in chapters:
+        validate_book(chapters["book"], location + ".book", errors)
+    if not configured_books(chapters):
+        return
     if BOOK_SCHEMES & packages or BOOK_COLLECTIONS & packages:
         return
     missing = {"pdfpages"} - packages
     if not {"scheme-basic", "collection-latex"} & packages:
         missing.update({"latex-bin", "amsfonts", "hyperref"} - packages)
     if missing:
-        errors.append("config.json.latex.texlive.packages: chapters.book requires "
+        key = "books" if "books" in chapters else "book"
+        errors.append(f"config.json.latex.texlive.packages: chapters.{key} requires "
                       + ", ".join(sorted(missing)) + " or a TeX Live scheme or collection providing them")
 
 
@@ -133,16 +182,15 @@ def cover_footer(site, options, built, revision):
     return line
 
 
-def book_macros(target, options, updated, pages=None):
+def book_macros(target, options, suffix, pages):
     link = "@@html:@@"
     if pages is not None:
         prefix = options.get("linkPrefix", "")
         label = options.get("linkText", "the whole collection as one PDF")
         link = f"@@html:{escape(prefix)}@@" if prefix else ""
         link += f"[[file:{target.as_posix()}][{label}]] ({pages} {'page' if pages == 1 else 'pages'})"
-    return (f"#+MACRO: updated {display_date(updated)}\n"
-            f"#+MACRO: book-link {link}\n"
-            f"#+MACRO: book-pages {pages if pages is not None else '@@html:@@'}\n")
+    return (f"#+MACRO: book-link{suffix} {link}\n"
+            f"#+MACRO: book-pages{suffix} {pages if pages is not None else '@@html:@@'}\n")
 
 
 def tool(argv, directory, timeout, *, source=None):
@@ -160,16 +208,11 @@ def tool(argv, directory, timeout, *, source=None):
     return result.stdout.strip()
 
 
-def sheet_tex(root, directory, entries):
+def sheet_tex(entries):
     sheets = []
     last_part = ()
     for number, entry in enumerate(entries, 1):
-        pdf = root / f"{entry.stem}.pdf"
-        if not pdf.is_file():
-            raise BookError(f"{entry.file}:{entry.line}: missing sheet PDF {pdf.name}")
-        # A local alias keeps the TeX command independent of filename characters.
         filename = f"sheet{number}.pdf"
-        (directory / filename).symlink_to(pdf)
         toc = []
         if entry.part and entry.part_location != last_part:
             toc.append(f"1,part,-1,{{{tex_title(entry.part)}}},part{number}")
@@ -182,11 +225,7 @@ def sheet_tex(root, directory, entries):
     return "\n".join(sheets) + "\n"
 
 
-def build_book(root, config, documents, target, macros, timeout):
-    """Publish the book atomically and leave fallback macros on failure."""
-    chapters = config["modules"]["chapters"]
-    options = chapters["book"]
-    site = config.get("site", {})
+def book_dates(root):
     built = datetime.now(timezone.utc).date()
     result = subprocess.run(["git", "show", "-s", "--no-show-signature", "--format=%cs%n%h%n%H", "HEAD"],
                             cwd=root, capture_output=True, text=True)
@@ -197,51 +236,121 @@ def build_book(root, config, documents, target, macros, timeout):
             revision = full_revision[:7]
     else:
         updated, revision = built, ""
-    fallback = book_macros(target, options, updated)
-    macros.write_text(fallback, encoding="utf-8")
-    try:
-        index = Path(chapters.get("index", "index.org"))
-        sources = {}
-        entries = read_collection(root, index, documents, sources=sources,
-                                  front_links=options.get("frontLinks", []))
-        if not entries:
-            raise BookError(f"{index}: the collection has no sheets")
-        title, opening = read_cover(root, index, sources)
-        title = options.get("title", title or site.get("title") or "Collection")
-        author = options.get("author", site.get("author", ""))
-        subtitle = options.get("subtitle", "The whole collection in one file")
-        opening = options.get("opening", opening)
-        output = root / target
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".tex-site-book-", dir=output.parent) as work:
-            directory = Path(work)
-            sheets = sheet_tex(root, directory, entries)
-            if opening:
-                opening = tool(["pandoc", "-f", "org", "-t", "latex", "--wrap=none"],
-                               directory, timeout, source=opening)
-                opening = rf"""\vspace{{2em}}
+    return built, updated, revision
+
+
+def book_signature(pdfs, *settings):
+    """Fingerprint the ordered inputs, excluding the build date and revision."""
+    fingerprint = sha256(TEMPLATE.read_bytes())
+    fingerprint.update(json.dumps(settings).encode())
+    for pdf in pdfs:
+        fingerprint.update(sha256(pdf.read_bytes()).digest())
+    return fingerprint.hexdigest()
+
+
+def build_book(root, site, documents, options, numbers, previous, footer, timeout):
+    """Assemble one PDF atomically, or reuse its recorded page count."""
+    index = Path(options["index"])
+    target = book_output(options)
+    sources = {}
+    entries = read_collection(root, index, documents, sources=sources,
+                              front_links=options.get("frontLinks", []))
+    if not entries:
+        raise BookError(f"{index}: the collection has no sheets")
+    # A guide can start partway through a numbered sequence.  Front links
+    # are always unnumbered, even if the sheet has a catalogue entry.
+    entries = [replace(entry, number=numbers[entry.stem])
+               if entry.number and entry.stem in numbers else entry for entry in entries]
+    title, opening = read_cover(root, index, sources)
+    title = options.get("title", title or site.get("title") or "Collection")
+    author = options.get("author", site.get("author", ""))
+    subtitle = options.get("subtitle", "The whole collection in one file")
+    opening = options.get("opening", opening)
+    sheets = sheet_tex(entries)
+    pdfs = []
+    for entry in entries:
+        pdf = root / f"{entry.stem}.pdf"
+        if not pdf.is_file():
+            raise BookError(f"{entry.file}:{entry.line}: missing sheet PDF {pdf.name}")
+        pdfs.append(pdf)
+
+    output = root / target
+    signature = None
+    if previous is not None:
+        signature = book_signature(pdfs, sheets, title, author, subtitle, opening,
+                                   options.get("repositoryUrl", site.get("githubRepository")),
+                                   options.get("siteUrl"))
+        pages = previous.get("pages")
+        if (previous.get("sha256") == signature and output.is_file()
+                and type(pages) is int and pages > 0):
+            print(f"chapters book: {len(entries)} sheets, {pages} pages; reused {target}")
+            return previous
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".tex-site-book-", dir=output.parent) as work:
+        directory = Path(work)
+        # Keep the TeX commands independent of filename characters.
+        for number, pdf in enumerate(pdfs, 1):
+            (directory / f"sheet{number}.pdf").symlink_to(pdf)
+        if opening:
+            opening = tool(["pandoc", "-f", "org", "-t", "latex", "--wrap=none"],
+                           directory, timeout, source=opening)
+            opening = rf"""\vspace{{2em}}
 \begin{{minipage}}{{0.86\textwidth}}
 \setlength{{\parskip}}{{0.8em}}\small
 {opening}
 
 \end{{minipage}}"""
-            if subtitle:
-                subtitle = "\\vspace{1.5em}\n" + rf"{{\large {tex_title(subtitle)}\par}}"
-            tex = Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
-                title=tex_title(title), author=tex_title(author), subtitle=subtitle, opening=opening,
-                footer=cover_footer(site, options, built, revision), sheets=sheets)
-            (directory / "book.tex").write_text(tex, encoding="utf-8")
-            for _ in range(3):
-                tool(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape",
-                      "book.tex"], directory, timeout)
-            log = (directory / "book.log").read_text(encoding="latin-1")
-            match = re.search(r"Output written on book\.pdf \((\d+) pages?", log)
-            if not match:
-                raise BookError("pdflatex did not report the book's page count")
-            pages = int(match[1])
-            macros.write_text(book_macros(target, options, updated, pages), encoding="utf-8")
-            (directory / "book.pdf").replace(output)
-    except (OSError, UnicodeError, CollectionError, BookError) as error:
-        macros.write_text(fallback, encoding="utf-8")
-        raise BookError(str(error)) from error
+        if subtitle:
+            subtitle = "\\vspace{1.5em}\n" + rf"{{\large {tex_title(subtitle)}\par}}"
+        tex = Template(TEMPLATE.read_text(encoding="utf-8")).substitute(
+            title=tex_title(title), author=tex_title(author), subtitle=subtitle, opening=opening,
+            footer=footer, sheets=sheets,
+            numberwidth="6em" if any(" " in entry.number for entry in entries) else "2.3em")
+        (directory / "book.tex").write_text(tex, encoding="utf-8")
+        for _ in range(3):
+            tool(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape",
+                  "book.tex"], directory, timeout)
+        log = (directory / "book.log").read_text(encoding="latin-1")
+        match = re.search(r"Output written on book\.pdf \((\d+) pages?", log)
+        if not match:
+            raise BookError("pdflatex did not report the book's page count")
+        pages = int(match[1])
+        (directory / "book.pdf").replace(output)
     print(f"chapters book: {len(entries)} sheets, {pages} pages; wrote {target}")
+    return {"sha256": signature, "pages": pages}
+
+
+def publish_books(root, config, documents, previous, macros, timeout, problems):
+    """Publish each book independently and supply empty macros for failures."""
+    chapters = config["modules"]["chapters"]
+    site = config.get("site", {})
+    built, updated, revision = book_dates(root)
+    definitions = [f"#+MACRO: updated {display_date(updated)}\n"]
+    named = "books" in chapters
+    numbers = {}
+    if named:
+        index = Path(chapters.get("index", "index.org"))
+        numbers = {entry.stem: entry.number for entry in read_collection(root, index, documents)}
+    published = {}
+    for options in configured_books(chapters):
+        target = book_output(options)
+        suffix = "-" + book_name(options) if named else ""
+        # The legacy book always prints the current build date and revision.
+        cached = previous.get(target, {}) if named else None
+        pages = None
+        try:
+            footer = cover_footer(site, options, built, revision)
+            record = build_book(root, site, documents, options, numbers, cached, footer, timeout)
+        except (OSError, UnicodeError, CollectionError, BookError) as error:
+            problems.append(f"Chapters book failed: {target}: {error}")
+            if target in previous:
+                (root / target).unlink(missing_ok=True)
+        else:
+            published[target.as_posix()] = record
+            pages = record["pages"]
+        definitions.append(book_macros(target, options, suffix, pages))
+    macros.write_text("".join(definitions), encoding="utf-8")
+    if named:
+        return {"chapterBooks": published}
+    return {"chapterBook": next(iter(published))} if published else {}

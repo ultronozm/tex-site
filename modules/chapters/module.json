@@ -1,7 +1,8 @@
 {
   "name": "chapters",
-  "description": "Number a collection of TeX notes from the index and optionally assemble its PDF book.",
+  "description": "Number a collection of TeX notes from the index and optionally assemble PDF books.",
   "assets": [],
+  "elisp": "chapters.el",
   "options": {
     "index": "string",
     "output": "string",
@@ -16,6 +17,20 @@
       "frontLinks": "strings",
       "linkText": "string",
       "linkPrefix": "string"
-    }
+    },
+    "books": [{
+      "name": "string",
+      "index": "string",
+      "output": "string",
+      "title": "string",
+      "author": "string",
+      "subtitle": "string",
+      "opening": "string",
+      "repositoryUrl": "string",
+      "siteUrl": "string",
+      "frontLinks": "strings",
+      "linkText": "string",
+      "linkPrefix": "string"
+    }]
   }
 }

@@ -162,7 +162,8 @@
     if (title) {
       const context = owner.createElement("div");
       context.className = "tex-site-reference-preview-context";
-      context.textContent = chapter && chapter !== title ? `Chapter ${chapter}, ${title}` : title;
+      const numbered = chapter?.includes(" ") && title.startsWith(chapter + ". ");
+      context.textContent = chapter && chapter !== title && !numbered ? `Chapter ${chapter}, ${title}` : title;
       content.prepend(context);
     }
     return content;
