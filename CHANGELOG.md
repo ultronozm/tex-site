@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.13.0 (2026-12-16)
 
 - Build TeX notes in parallel, up to `--jobs N` at once for `build` and
   `preview`.  The default is `TEX_SITE_JOBS`, or else the number of CPUs.
