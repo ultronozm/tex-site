@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Keep a heading's LaTeX label on the HTML heading when it starts a
+  layout environment such as `samepage` or `minipage`.  This restores
+  section numbers in the heading and table of contents and lets stable
+  tags find the heading.
+
 ## 1.11.0 (2026-12-16)
 
 - Publish several collection PDFs with `modules.chapters.books`.  Give each

@@ -347,6 +347,37 @@
       (should (string-search "id=\"section\">§2. Title <em>text</em> <a href=\"#link\">Link</a></h1>" html))
       (should (string-search "id=\"toc-section\">§2. Title <em>text</em> Link</a>" html)))))
 
+(ert-deftest tex2html-v1-heading-label-in-layout-environment ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json" "{\"modules\":{\"stable-tags\":{}}}")
+    (tex2html-test--write "tags.tsv" "2222\tn\tsec:back\n")
+    (let ((html (tex2html-test--page
+                 "n.tex"
+                 (concat "<a href=\"#sec:back\" id=\"toc-sec:back\">Looking back</a>"
+                         "<section id=\"sec:back\" class=\"samepage\">\n"
+                         "<h1>Looking back</h1>\n<p>Text.</p></section>"
+                         "<div class=\"minipage\" id='a&amp;b'><h2 class=\"sub\">More</h2></div>")
+                 "\\newlabel{sec:back}{{3}{1}}\n\\newlabel{a&b}{{3.1}{1}}\n")))
+      (should (string-search "id=\"toc-sec:back\">§3. Looking back</a>" html))
+      (should (string-search (concat "<section class=\"samepage\">\n"
+                                     "<h1 id=\"sec:back\">§3. Looking back <a class=\"stable-tag\"")
+                             html))
+      (should (string-search (concat "<div class=\"minipage\">"
+                                     "<h2 class=\"sub\" id='a&amp;b'>§3.1. More</h2>")
+                             html)))))
+
+(ert-deftest tex2html-v1-leave-unrelated-wrapper-ids-alone ()
+  (tex2html-test--in-content-root
+    (let* ((body (concat "<section id=\"auto\" class=\"samepage\"><h1>Auto</h1></section>"
+                         "<div id=\"box\" class=\"center\"><h2 id=\"own\">Title</h2></div>"
+                         "<div id=\"left\" class=\"flushleft\"><p>Text.</p><h2>Later</h2></div>"
+                         "<section id=\"lem\" class=\"lemma\"><h2>Lemma</h2></section>"
+                         "<div id=\"note\" class=\"center\" role=\"note\"><h2>Note</h2></div>"))
+           (html (tex2html-test--page "n.tex" body
+                                      (concat "\\newlabel{box}{{1}{1}}\n\\newlabel{left}{{2}{1}}\n"
+                                              "\\newlabel{lem}{{3}{1}}\n\\newlabel{note}{{4}{1}}\n"))))
+      (should (string-search body html)))))
+
 (ert-deftest tex2html-v1-bibliography ()
   (tex2html-test--in-content-root
     (tex2html-test--write

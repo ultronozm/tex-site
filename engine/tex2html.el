@@ -625,6 +625,38 @@ alone or in fragments converted without the preamble."
                                         "\\)\\.pdf\"") nil t)
         (replace-match "href=\"\\1.html\"" t)))))
 
+(defun tex2html--restore-heading-ids (labels tex-file)
+  "Move LaTeX LABELS from layout wrappers back to their first heading.
+Pandoc can promote a heading's ID to the enclosing environment.  Only
+consider wrappers with just a class and ID, excluding statement
+environments in TEX-FILE.  Leave Pandoc's generated IDs alone."
+  (goto-char (point-min))
+  (let ((id-regexp (tex2html--html-attribute-regexp "id"))
+        statements)
+    (while (re-search-forward
+            (rx (group "<" (or "div" "section")
+                       (= 2 (+ space) (or "id" "class") (* space) "=" (* space)
+                          (or (seq "\"" (* (not "\"")) "\"") (seq "'" (* (not "'")) "'")))
+                       (* space) ">")
+                (* space) (group "<h" (in "1-6") word-boundary (* (not ">")) ">"))
+            nil t)
+      (let ((start (match-beginning 1))
+            (wrapper (match-string 1))
+            (heading (match-string 2)))
+        (unless statements
+          (setq statements (cons "proof" (tex2html--theorem-environments tex-file))))
+        (when-let* ((class (tex2html-html-attribute "class" wrapper))
+                    (classes (split-string class))
+                    ((not (seq-intersection classes statements)))
+                    ((not (tex2html-html-attribute "id" heading)))
+                    (id (tex2html-html-attribute "id" wrapper))
+                    ((gethash (xml-substitute-special id) labels)))
+          ;; Move the attribute verbatim, including quoting and HTML entities.
+          (string-match id-regexp wrapper)
+          (delete-region (+ start (match-beginning 0)) (+ start (match-end 0)))
+          (backward-char)
+          (insert (match-string 0 wrapper)))))))
+
 (defun tex2html--number-sections (labels)
   "Number section headings with LABELS and copy their text into the TOC."
   (let ((headings (make-hash-table :test 'equal)))
@@ -633,7 +665,8 @@ alone or in fragments converted without the preamble."
       (let* ((tag (buffer-substring-no-properties (match-beginning 0) (match-beginning 1)))
              (id (tex2html-html-attribute "id" tag)))
         (when id
-          (let* ((number (tex2html--label-number labels (xml-substitute-special id)))
+          (let* ((label (save-match-data (xml-substitute-special id)))
+                 (number (tex2html--label-number labels label))
                  (heading (concat (when number (concat "§" (xml-escape-string number) ". "))
                                   (match-string 1))))
             (when number
@@ -818,6 +851,7 @@ override the source's external documents for callers without xr prefixes."
     (tex2html--fix-references labels documents)
     (tex2html--fix-math)
     (tex2html--fix-item-labels)
+    (tex2html--restore-heading-ids labels tex-file)
     (tex2html--number-sections labels)
     (tex2html-postprocess-make-proof-links-toggleable)
     (tex2html--number-statements labels tex-file)
