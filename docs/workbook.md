@@ -165,6 +165,21 @@ When a reader requests feedback, their browser sends their solution and
 the relevant sheet text directly to the chosen provider using their own
 API key.  See the [feedback setup](modules.md#feedback-setup).
 
+## Work through a workbook in Emacs
+
+`emacs/tex-site-workbook.el` works through any workbook from a checkout of
+its repository.  List the checkouts in `tex-site-workbook-directories`.
+`M-x tex-site-workbook` lists the sheets of the current workbook in reading
+order, from the guide; with a prefix argument it asks which workbook.  In a
+TeX file of your own solutions, `tex-site-workbook-solutions-mode` inserts
+problem statements, jumps to the source of any labeled item, and sends
+solutions or questions to an agent-shell session in the checkout that
+referees them.  The package reads the title, site URL and referee
+instruction from `config.json`, and finds the guide as the one file named
+`*__guide.org`.  See the file's Commentary for setup.  Unlike the rest of
+tex-site, the file is licensed under the GNU General Public License,
+version 3 or later.
+
 ## Conventions that help
 
 - Give each problem one idea to work through.

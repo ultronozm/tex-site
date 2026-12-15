@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Add `emacs/tex-site-workbook.el`, an Emacs package for working through
+  any workbook from a checkout: a sheet index from the guide, problem
+  statements inserted into a file of solutions, and an agent-shell
+  referee.  It generalizes the GRH workbook's `grh-workbook.el`, reading
+  each workbook's title, site URL and referee instruction from
+  `config.json`.
+
 ## 1.9.0 (2026-12-14)
 
 - Add optional `modules.exercises.shared` discussions for individual

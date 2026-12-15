@@ -8,6 +8,8 @@
   files that `tex-site init` copies into a site's repository.
 - `engine/` contains the TeX and Org converters, index, stylesheet, and
   link checks.  Browser modules and their manifests are under `modules/`.
+- `emacs/tex-site-workbook.el` is an Emacs package for readers working
+  through a workbook from a checkout.
 - `example/` is the sample site.  `tests/ert/` covers the converter,
   `tests/fixtures/basic/` covers full builds, and `tests/exercises/` covers
   the exercises client and Worker.  See `.github/workflows/test.yml` for CI.
