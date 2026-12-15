@@ -164,6 +164,13 @@ class BookTest(unittest.TestCase):
         carried = self.command(CLI, "build", "--previous", "snapshot", "--since", "HEAD", "--strict")
         self.assertIn("reused pdfs/first.pdf", carried)
         self.assertIn("reused two.pdf", carried)
+        # A rebuilt sheet that differs only in its PDF dates keeps the book.
+        before = (self.site / "a.pdf").read_bytes()
+        with patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "86400"}):
+            same = self.command(CLI, "build", "--previous", "", "--since", "HEAD", "--force", "a.tex",
+                                "--strict")
+        self.assertNotEqual((self.site / "a.pdf").read_bytes(), before)
+        self.assertIn("reused pdfs/first.pdf", same)
 
         incremental = (CLI, "build", "--previous", "", "--since", "HEAD")
         before = first.stat().st_mtime_ns

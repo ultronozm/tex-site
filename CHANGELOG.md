@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+- Build TeX notes in parallel, up to `--jobs N` at once for `build` and
+  `preview`.  The default is `TEX_SITE_JOBS`, or else the number of CPUs.
+  A note waits for every note earlier in sorted order whose stem it
+  mentions or that mentions its stem, so it reads the same aux files as in
+  a sequential build.  The log prints each note's output in sorted order.
+  Collection PDFs are assembled in parallel too.
+- Cross-reference passes follow aux files.  The build no longer deletes the
+  aux files of selected notes first, and a pass rebuilds a note only when an
+  aux file that it imports through `\externaldocument` has changed since
+  the note read it.  This includes notes that were not selected: the
+  importers of an edited note are rebuilt only if its aux file changes.
+  The importers of a removed note are still selected when planning.  Input
+  records leave out the sources of imported notes, which `xr` opens only to
+  check that they exist.
+- A change to `chapters.tex` that only changes rows selects the notes whose
+  own rows changed and the notes that name a changed row's stem or Denote
+  timestamp, as `\chapnumber{20261125T001000}` does.  Other changes to
+  the table still rebuild every note that reads it.
+- Compiles start from the note's own aux file (`latexmk -g`), which usually
+  saves a pdflatex run.  Retries still start clean (`latexmk -gg`).  Pass
+  `--reuse` to `engine/compile.sh` for the new behavior.
+- Collection PDFs are reused when their sheet PDFs differ only in the dates
+  and file identifier that pdfTeX writes on every run.
+- The TeX link check reads each note's labels once, instead of once per
+  importer.
+
 ## 1.12.1 (2026-12-16)
 
 - A note that cites area numbers through `xr-hyper` without loading

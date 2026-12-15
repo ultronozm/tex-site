@@ -76,13 +76,43 @@ class ConfigError(ValueError):
     """The settings could not be read or validated."""
 
 
-def warn(message):
+def warn(message, log=None):
+    """Print a warning, or add it to LOG, a JobLog that its caller reports."""
+    if log is not None:
+        log.warn(message)
+        return
     print(f"Warning: {message}", file=sys.stderr)
+    summarize_warning(message)
+
+
+def summarize_warning(message):
     # In GitHub Actions, also show the warning on the run's summary page.
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as output:
             print(f"Warning: {message}\n", file=output)
+
+
+class JobLog(bytearray):
+    """Output of one parallel job, printed after the jobs before it."""
+
+    def __init__(self):
+        super().__init__()
+        self.warnings = []
+
+    def write(self, text):
+        self.extend(text.encode("utf-8", "surrogateescape"))
+
+    def print(self, text):
+        self.write(text + "\n")
+
+    def warn(self, message):
+        self.print(f"Warning: {message}")
+        self.warnings.append(message)
+
+    def report(self):
+        for message in self.warnings:
+            summarize_warning(message)
 
 
 def validate(value, schema, location, errors):

@@ -634,7 +634,10 @@ It updates each label in the file that contains the link and writes
 `chapters.tex`.  Commit those changes so the LaTeX files compile offline with
 the same numbers.  Run `tex-site chapters check` to detect stale labels or
 output.  Preview runs the update in your working tree, and the site build
-checks for stale files before planning.
+checks for stale files before planning.  When only some rows of the table
+change, the build rebuilds the notes that read those rows and, through
+their aux files, the notes that cite them.  See
+[Plan the build](building.md#plan-the-build).
 
 In each note, load the generated table and use the chapter number in the
 section numbering.
@@ -796,7 +799,9 @@ underscores and hyphens.  Define the same named macros in your fallback
 file if you also export outside tex-site.
 
 The build reuses each PDF and its page count while its sheet PDFs,
-order, contents entries, cover settings and template stay the same.
+order, contents entries, cover settings and template stay the same.  A
+sheet PDF that differs only in the creation and modification dates and
+file identifier that pdfTeX writes on every run counts as the same.
 A reused book keeps its original build date and revision.  A missing PDF
 is regenerated.  If one book fails, its macros expand to empty text and
 the other books remain available.  When removing a book, remove its

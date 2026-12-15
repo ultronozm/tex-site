@@ -100,7 +100,7 @@ affects visible HTML headings.
 | `build.before` | Array of strings | `[]` | `["python3 scripts/prepare.py"]` runs before planning, after carry-forward and configuration loading. |
 | `build.after` | Array of strings | `[]` | `["python3 scripts/make-diagram.py"]` runs after note conversion and asset copying, before the index. |
 | `build.final` | Array of strings | `[]` | `["python3 scripts/add-navigation.py"]` runs after index generation, before link checks. |
-| `build.afterConvert` | String | `""` | `"python3 scripts/annotate.py {tex}"` runs after each successful TeX compile and conversion, including a retry or cross-reference pass.  It also runs for `tex-site convert`. |
+| `build.afterConvert` | String | `""` | `"python3 scripts/annotate.py {tex}"` runs after each successful TeX compile and conversion, including a retry or cross-reference pass.  It also runs for `tex-site convert`.  With [parallel jobs](building.md#compile-and-convert), hooks run one at a time, and notes that do not mention each other can finish in any order. |
 | `build.deploy` | Array of strings | `[]` | `["generated/*.json", "assets/*.svg"]` adds matching files to the deploy snapshot and keeps matching generated files in preview. |
 | `build.rebuildAllOn` | Array of strings | `[]` | `["scripts/**", "shared/preamble.tex"]` rebuilds all eligible notes when change detection finds a matching path. |
 | `build.ignore` | Array of strings | `["*.md", ".github/**", "LICENSE*"]` | Changed paths matching these globs do not trigger the unknown-change fallback.  A supplied list replaces the defaults. |

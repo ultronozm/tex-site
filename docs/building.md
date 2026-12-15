@@ -29,9 +29,14 @@ Preview stages the copied inputs in its temporary checkout.  The build
 
 When [chapters](modules.md#chapters) is enabled, an in-place build checks
 the chapter labels and LaTeX table before planning.  It reports stale files
-in the step summary and continues with the existing sources.  When the
-committed table changes, the planner uses the usual LaTeX input dependencies
-to select notes that read it.
+in the step summary and continues with the existing sources.  When only rows
+of the committed table change, the planner compares the old and new rows
+note by note.  It selects a note that reads the table, or has no record, if
+its own row changed or if its source names a changed row's stem or Denote
+timestamp outside line-start `\externaldocument` declarations, as
+`\chapnumber{20261125T001000}` does.  Notes that cite a renumbered note
+through `xr` follow its aux file during the build.  When any other line of
+the table changes, every note that reads it is selected.
 
 The plan rebuilds all eligible notes when `--all` is set or when build
 metadata is missing or differs in engine version (from `VERSION`), the
@@ -54,7 +59,9 @@ It records a sorted list of Git-tracked source inputs inside the content
 root as relative POSIX paths under `inputs["STEM.tex"]`.  In preview the
 staged inputs count as tracked.  The list excludes the note's own
 `.aux`, `.out`, `.toc`, `.bbl`, `.blg`, and `.log`, aux files belonging to
-other TeX notes, and untracked generated files.  The build retains records
+other TeX notes, the sources of notes that it imports through a line-start
+`\externaldocument`, which `xr` opens only to check that they exist, and
+untracked generated files.  The build retains records
 for unchanged notes and drops records for notes that are no longer eligible.
 
 Given a base commit or preview changes, the planner selects:
@@ -64,8 +71,10 @@ Given a base commit or preview changes, the planner selects:
   image, bibliography, class, package, or nested input read by latexmk.
 - TeX notes without a record whose source contains the literal text
   `{stem}` for the basename of a changed `.tex` or `.bib` file.  A line-start
-  `\externaldocument` importing that stem also triggers a rebuild, even if
-  the importer has a record.
+  `\externaldocument` importing a removed or excluded note also triggers a
+  rebuild, even if the importer has a record.  Importers of notes that
+  remain eligible are rebuilt during the build only if the note's aux file
+  changes.  See [Compile and convert](#compile-and-convert).
 - Every eligible note without a record if there is an unknown change.
   A changed path is unknown when it is neither an eligible note nor an
   input in any previous record and it matches no `build.ignore` glob.
@@ -93,27 +102,43 @@ the composite Action accepts `fresh: true` in its `with` block.  Locally,
 
 ### Compile and convert
 
-The build removes the aux files of all selected TeX notes first.  It runs
-`latexmk` and then Pandoc with Emacs postprocessing, in sorted filename
-order.  Before each compile, it strips the layout labels from existing aux
-files.  The `TEX_SITE_DOCUMENT_TIMEOUT` environment variable sets the
-time limit in seconds for each TeX compile and each TeX-to-HTML conversion.
-The default is 1200 seconds.
+The build runs `latexmk` and then Pandoc with Emacs postprocessing for each
+selected TeX note, in sorted filename order.  It keeps the aux files of the
+selected notes from the previous snapshot, so a note that cites another
+reads its last aux file until that note is rebuilt.  Each compile starts
+from the note's own aux file, with `latexmk -g`.  A retry starts clean,
+with `latexmk -gg`.  After each note, the build strips its layout labels from
+its aux file.  The `TEX_SITE_DOCUMENT_TIMEOUT` environment variable sets
+the time limit in seconds for each TeX compile and each TeX-to-HTML
+conversion.  The default is 1200 seconds.
+
+Notes build in parallel, up to `--jobs` at once.  The default is the
+`TEX_SITE_JOBS` environment variable, or else the number of CPUs.  Two
+notes are related when either source contains the other's stem as a word,
+as `\externaldocument{stem}` does.  Of two related notes, the one later in
+sorted order starts only after the other has finished, so every note reads
+the same aux files as in a build with `--jobs 1`.  The log prints each
+note's output in sorted order, and the outputs do not depend on the number
+of jobs.  `afterConvert` hooks run one at a time.
 
 The build retries compile or conversion failures once after the first
-pass.  It then rebuilds successful notes that import another note through
-a line-start `\externaldocument` declaration if the target succeeded
-later in the run.  The check repeats within each cross-reference pass and
-stops when no importer ran before its target in that pass, the successful
-notes' aux contents stabilize, or three cross-reference passes have run.
+pass.  Each compile records the aux files that the note imports through
+line-start `\externaldocument` declarations, as they were when it started.
+Notes that are not selected count as having read the aux files present at
+the start of the build.  A cross-reference pass then rebuilds, in sorted
+order, every eligible note that has not failed and that imports an aux file
+changed since the note read it.  This includes notes that were not
+selected, which the log lists.  The build repeats the pass until no
+imported aux file has changed, or three passes have run.
 `build.afterConvert` runs after each successful TeX compile and conversion.
 
 If a TeX note still fails, the build restores its previous PDF and HTML
 if available, or removes those generated outputs if there are no previous
 copies.  It deletes the aux file after the final failed attempt.  The
 build assembles [collection PDFs](modules.md#collection-pdf) from the
-available sheets before exporting Org notes.  When the named book macros
-change, it exports all eligible Org notes to refresh links and page counts.
+available sheets before exporting Org notes, up to `--jobs` books at once.
+When the named book macros change, it exports all eligible Org notes to
+refresh links and page counts.
 It restores previous HTML for failed exports when available.
 
 ### Finish and check
@@ -164,7 +189,7 @@ to set the content directory.  It defaults to the current directory.
 ### build
 
 ```sh
-tex-site build [--all] [--fresh] [--force FILE [FILE ...]] [--since SHA] [--previous REF] [--strict]
+tex-site build [--all] [--fresh] [--force FILE [FILE ...]] [--since SHA] [--previous REF] [--strict] [--jobs N]
 ```
 
 Build in the content directory.
@@ -177,6 +202,7 @@ Build in the content directory.
 | `--since SHA` | Plan from changes since a Git commit or ref, or use `auto` for the previous snapshot's source commit.  Default is no base. |
 | `--previous REF` | Carry forward from this local Git ref.  Default is `origin/deploy` if available.  Use `--previous ""` to skip Git carry-forward. |
 | `--strict` | Fail on built-site link problems or unverified old IDs in new exercise alias rows.  Off by default. |
+| `--jobs N`, `-j N` | Build up to N TeX notes and collection PDFs at once.  Defaults to the `TEX_SITE_JOBS` environment variable, or else the number of CPUs.  See [Compile and convert](#compile-and-convert). |
 
 ### deploy
 
@@ -194,12 +220,13 @@ checkout on the snapshot branch.
 ### preview
 
 ```sh
-tex-site preview [--all] [--port PORT]
+tex-site preview [--all] [--port PORT] [--jobs N]
 ```
 
 Build a local copy from tracked and unignored new files.  See the
 [build exit statuses](#build-exit-statuses) for when the preview updates.
-`--all` rebuilds every eligible note.  It is off by default.  `--port PORT`
+`--all` rebuilds every eligible note.  It is off by default.  `--jobs N`
+works as for `build`.  `--port PORT`
 serves the completed site via Python's HTTP server on the given port.
 Without a port the command exits after building.
 

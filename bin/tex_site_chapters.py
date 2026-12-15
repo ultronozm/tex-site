@@ -172,5 +172,33 @@ def write_changes(root, changes):
         print(f"chapters: updated {file}")
 
 
+CHAPTER_ROW = re.compile(r"\\chapters@set\{.*\}\{.*\}% (.+)")
+
+
+def changed_chapter_keys(old, new):
+    """Compare two chapter tables row by row.
+
+    Return the stems whose rows differ and the keys that name them, stems
+    and Denote timestamps, or None if any other line differs.
+    """
+    tables = []
+    for text in (old, new):
+        rows, other = {}, []
+        for line in text.splitlines():
+            if match := CHAPTER_ROW.fullmatch(line):
+                rows.setdefault(match[1], []).append(line)
+            else:
+                other.append(line)
+        tables.append((rows, other))
+    (old_rows, old_other), (new_rows, new_other) = tables
+    if old_other != new_other:
+        return None
+    stems = {stem for stem in old_rows.keys() | new_rows.keys()
+             if old_rows.get(stem) != new_rows.get(stem)}
+    keys = set(stems)
+    keys.update(match[1] for stem in stems if (match := DENOTE_ID.match(stem)))
+    return stems, keys
+
+
 def stale_message(changes):
     return "chapters: out of date: " + ", ".join(map(str, changes)) + "; run tex-site chapters update"
