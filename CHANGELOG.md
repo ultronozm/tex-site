@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.10.0 (2026-12-15)
+
+- Add `modules.stable-tags.firstTag`: the lowest tag to allocate.  New
+  tags continue after the highest registered tag or start there, whichever
+  is later, so that sites can draw from disjoint blocks and their registries
+  can later be merged.
+
 ## 1.9.0 (2026-12-14)
 
 - Add optional `modules.exercises.shared` discussions for individual
