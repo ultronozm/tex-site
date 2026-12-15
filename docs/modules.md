@@ -622,6 +622,7 @@ starting with `#` are ignored.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `registry` | `tags.tsv` | Site-relative TSV source. |
+| `firstTag` | `2222` | Lowest tag to allocate, as four characters of the tag alphabet.  New tags continue after the highest registered tag or start here, whichever is later.  Gives each site its own block, so that two registries can later be merged. |
 | `assignDocuments` | `["*"]`, or `[]` when either collection selector is set | TeX basename globs eligible for new tags. |
 | `assignParts` | `[]` | Also allocate in matching level-one Org headings.  Uses the chapters collection index, or `index.org`. |
 | `assignChapters` | `[]` | Also allocate in chapters with these exact collection numbers or names, such as `["S1","S2"]`. |
