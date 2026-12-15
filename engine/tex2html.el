@@ -142,13 +142,17 @@ Return nil and leave point unchanged if there is no balanced group."
 (defvar tex2html--label-area nil
   "Area code of the note whose labels are being read, or nil.
 A chapter table with area labels writes numbers such as \"7.1\" in a
-note of area ERH as \\chapters@@number {ERH}{7}.1 in the aux file.
+note of area ERH as \\csname chapters@@number\\endcsname {ERH} {7}.1 in
+the aux file, or as \\chapters@@number {ERH}{7}.1 in tex-site 1.12.0.
 `tex2html-label-number-hash-table' prints them as LaTeX does in a note
 of this area: \"7.1\" in area ERH and \"ERH 7.1\" elsewhere.  A
 chapter number, with no \".\" after it, keeps its code.")
 
 (defconst tex2html--area-number-regexp
-  "\\\\chapters@@number[ \t]*{\\([A-Z]+\\)}{\\([^{}]*\\)}\\(\\.\\)?"
+  (concat "\\(?:\\\\protect[ \t]*\\)?"
+          "\\(?:\\\\chapters@@number"
+          "\\|\\\\csname[ \t]*chapters@@number\\\\endcsname\\)"
+          "[ \t]*{\\([A-Z]+\\)}[ \t]*{\\([^{}]*\\)}\\(\\.\\)?")
   "Match an area number written by the chapter table.")
 
 (defun tex2html--area-number (text &optional area)

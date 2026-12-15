@@ -995,9 +995,11 @@ test("the Shared solutions button stays in the solution row on the full page and
     const panel = document.getElementById(toggle.getAttribute("aria-controls"));
     const box = toggle.getBoundingClientRect();
     return {
+      // A hidden button has a zero box at the viewport origin, which
+      // overlaps the toggle whenever the toggle straddles the viewport top.
       links: [...area.querySelectorAll("button.solution-link")].filter(button => {
         const rect = button.getBoundingClientRect();
-        return rect.bottom > box.top && rect.top < box.bottom;
+        return button.checkVisibility() && rect.bottom > box.top && rect.top < box.bottom;
       }).map(button => button.textContent),
       expanded: toggle.getAttribute("aria-expanded"),
       below: !panel.hidden && panel.getBoundingClientRect().top >= box.bottom,
@@ -1017,9 +1019,17 @@ test("the Shared solutions button stays in the solution row on the full page and
   assert.ok(await browser.evaluate('!!document.querySelector(".reading-card:not([inert]) .shared-solutions iframe")'));
   assert.deepEqual(await row(), {links, expanded: "true", below: true});
   await browser.click(edit(0));
-  assert.deepEqual(await row(), {
-    links: ["Hint", "Done", "Shared solutions", "Feedback"], expanded: "true", below: true,
-  });
+  const editing = {links: ["Hint", "Done", "Shared solutions", "Feedback"], expanded: "true", below: true};
+  assert.deepEqual(await row(), editing);
+  // Focusing the editor can leave the toggle across the top of the viewport.
+  assert.ok(await browser.evaluate(`{
+    document.body.style.paddingBottom = "200vh";
+    const toggle = document.querySelector('.problem-solution [aria-controls^="shared-solutions-"]');
+    window.scrollBy(0, toggle.getBoundingClientRect().top + 5);
+    const box = toggle.getBoundingClientRect();
+    box.top < 0 && box.bottom > 0;
+  }`));
+  assert.deepEqual(await row(), editing);
   assert.deepEqual(browser.errors, []);
 });
 

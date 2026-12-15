@@ -578,13 +578,14 @@
         (tex2html-test--write
          (concat stem ".aux")
          (format (concat "\\providecommand\\chapters@@inarea[1]{}\\chapters@@inarea{%s}\n"
-                         "\\newlabel{chap}{{\\chapters@@number {%s}{%s}}{1}{}{chap.1}{}}\n"
-                         "\\newlabel{pr}{{\\chapters@@number {%s}{%s}.1.2}{1}{}{problem.1}{}}\n")
+                         "\\newlabel{chap}{{\\csname chapters@@number\\endcsname {%s} {%s}}{1}{}{chap.1}{}}\n"
+                         "\\newlabel{pr}{{\\csname chapters@@number\\endcsname {%s} {%s}.1.2}{1}{}{problem.1}{}}\n")
                  code code number code number))))
     (let* ((aux (concat "\\providecommand\\chapters@@inarea[1]{}\\chapters@@inarea{ERH}\n"
-                        "\\newlabel{chap}{{\\chapters@@number {ERH}{7}}{1}{}{chap.1}{}}\n"
-                        "\\newlabel{sec}{{\\chapters@@number {ERH}{7}.1}{1}{Start}{section.1}{}}\n"
-                        "\\newlabel{pr}{{\\chapters@@number {ERH}{7}.1.1}{1}{}{problem.1.1}{}}\n"
+                        "\\newlabel{chap}{{\\csname chapters@@number\\endcsname {ERH} {7}}{1}{}{chap.1}{}}\n"
+                        "\\newlabel{sec}{{\\protect \\csname chapters@@number\\endcsname {ERH} {7}.1}{1}{Start}{section.1}{}}\n"
+                        "\\newlabel{pr}{{\\csname chapters@@number\\endcsname {ERH} {7}.1.1}{1}{}{problem.1.1}{}}\n"
+                        ;; The form that tex-site 1.12.0 wrote.
                         "\\newlabel{eq}{{\\chapters@@number {ERH}{7}.1.1}{1}{}{equation.1.1}{}}\n"))
            (refs (mapconcat
                   (lambda (label)

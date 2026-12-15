@@ -690,7 +690,9 @@ With area labels, the table defines `\thechap` as a robust command.  It
 prints the code unless a period follows and the sheet that prints it is
 in the same area, as in `\thechap.\arabic{section}`.  Each aux file
 records its sheet's area, which the converter reads to print the same
-numbers in HTML.  In prose, cite the sheet with `Chapter~\ref{chap}`
+numbers in HTML.  A note that cites these numbers through `xr-hyper`
+without loading the table prints them in full, as in “Problem TEN 3.2.1”
+and “Chapter TEN 3”.  In prose, cite the sheet with `Chapter~\ref{chap}`
 rather than `\thechap`.  Give every numbered chapter a code or a named
 label such as `W1`, since a bare `2.1.1` would otherwise also fit an
 unprefixed Chapter 2.

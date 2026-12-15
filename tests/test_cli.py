@@ -336,13 +336,17 @@ class RepositoryTest(unittest.TestCase):
         from tex_site_chapters import area_number, aux_area
         from tex_site_tags import aux_numbers
         write("note.aux", "\\relax\n\\providecommand\\chapters@@inarea[1]{}\\chapters@@inarea{ERH}\n"
-              "\\newlabel{chap}{{\\chapters@@number {ERH}{7}}{1}{}{chap.1}{}}\n"
-              "\\newlabel{pr}{{\\chapters@@number {ERH}{7}.2.1}{1}{}{problem.2.1}{}}\n"
+              "\\newlabel{chap}{{\\csname chapters@@number\\endcsname {ERH} {7}}{1}{}{chap.1}{}}\n"
+              "\\newlabel{pr}{{\\csname chapters@@number\\endcsname {ERH} {7}.2.1}{1}{}{problem.2.1}{}}\n"
               "\\newlabel{eq}{{(\\chapters@@number {ERH}{S1}.1)}{1}{}{equation.1}{}}\n"
               "\\newlabel{plain}{{3.1}{1}}\n")
         self.assertEqual(aux_numbers(Path("note.aux")),
                          {"chap": "ERH 7", "pr": "7.2.1", "eq": "(S1.1)", "plain": "3.1"})
         self.assertEqual(aux_area(Path("note.aux").read_text()), "ERH")
+        self.assertEqual(area_number(r"\csname chapters@@number\endcsname {ERH} {7}.2.1", "TEN"), "ERH 7.2.1")
+        self.assertEqual(area_number(r"\protect \csname chapters@@number\endcsname{ERH}{7}", "ERH"), "ERH 7")
+        self.assertEqual(area_number(r"\protect\csname chapters@@number\endcsname {ERH} {7}.2", "ERH"), "7.2")
+        # tex-site 1.12.0 wrote the marker without \csname, as in the equation above.
         self.assertEqual(area_number(r"\chapters@@number {ERH}{7}.2.1", "TEN"), "ERH 7.2.1")
         self.assertEqual(area_number(r"\chapters@@number{ERH}{7}", "ERH"), "ERH 7")
         self.assertEqual(area_number(r"\chapters@@number {ERH}{7}.2", None), "ERH 7.2")

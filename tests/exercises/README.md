@@ -9,7 +9,10 @@ node --test tests/exercises/*.test.mjs
 
 Set `CHROME_BIN` to use another Chrome or Chromium executable.  Where Chrome
 cannot start child processes, use Chromium Headless Shell with
-`CHROME_BIN=/path/to/chrome-headless-shell CHROME_SINGLE_PROCESS=1`.  The suite
+`CHROME_BIN=/path/to/chrome-headless-shell CHROME_SINGLE_PROCESS=1`.  The
+shared-solutions tests need Chrome 133 or later, which moves an iframe with
+`moveBefore` instead of asking before reloading it.  The harness dismisses
+an unexpected dialog and records it as a page error.  The suite
 uses DevTools pipes and intercepts requests locally.  It needs no public
 service, listening port, or API key.  To run only the Node client and Worker
 tests, run `node --test tests/exercises/{client,worker}.test.mjs`.

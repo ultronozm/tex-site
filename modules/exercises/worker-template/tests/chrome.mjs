@@ -92,6 +92,12 @@ export async function chrome(t, route) {
     const errors = [];
     handlers.set("Runtime.exceptionThrown", ({exceptionDetails}) =>
       errors.push(exceptionDetails.exception?.description || exceptionDetails.text));
+    // An open dialog blocks Runtime.evaluate, so a test that does not
+    // replace the dialog function would hang.  Dismiss it and record it.
+    handlers.set("Page.javascriptDialogOpening", ({type, message}) => {
+      errors.push(`Unexpected ${type} dialog: ${message}`);
+      call("Page.handleJavaScriptDialog", {accept: false}).catch(() => {});
+    });
     handlers.set("Fetch.requestPaused", async ({requestId, request}) => {
       try {
         const response = await route(request);

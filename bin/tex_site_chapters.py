@@ -17,10 +17,14 @@ TEX_SPECIALS = str.maketrans({
 })
 
 
-# With area labels, \thechap is \chapters@@number{CODE}{N}.  It prints
-# "CODE N" for a chapter and omits "CODE " before a "." when CODE is the
-# area of the note being typeset, so that the aux files keep the code for
-# notes in other areas.  The aux file records the note's own area for HTML.
+# With area labels, \thechap is \csname chapters@@number\endcsname{CODE} {N}.
+# The marker prints "CODE N" for a chapter and omits "CODE " before a "."
+# when CODE is the area of the note being typeset, so that the aux files
+# keep the code for notes in other areas.  \protect keeps \csname in the
+# aux files, where a note that cites them through xr without the chapter
+# table finds the marker undefined.  \csname then gives \relax, and the
+# space between the arguments prints "CODE N".  The aux file records the
+# note's own area for HTML.
 # Pandoc reads this file too, but it leaves the argument of \@firstofone
 # alone, which keeps it away from the delimited parameters.
 AREA_MACROS = r"""\@firstofone{%
@@ -30,7 +34,7 @@ AREA_MACROS = r"""\@firstofone{%
     \def\chapters@@area{}\def\thechap{#1}%
   \else
     \def\chapters@@area{#1}%
-    \edef\thechap{\noexpand\chapters@@number{#1}{\zap@space#2\@empty}}%
+    \edef\thechap{\noexpand\protect\noexpand\csname chapters@@number\endcsname{#1} {\zap@space#2\@empty}}%
   \fi}
 \protected\def\chapters@@number#1#2{%
   \def\chapters@@code{#1}\def\chapters@@digits{#2}%
@@ -56,7 +60,9 @@ AREA_FOUND = (r"\edef\chapters@@value{\@nameuse{chapters@\chapters@key}\space}%"
               r"     \expandafter\chapters@@parse\chapters@@value\@nil")
 
 
-AREA_NUMBER = re.compile(r"\\chapters@@number[ \t]*\{([A-Z]+)\}\{([^{}]*)\}(\.)?")
+# 1.12.0 wrote \chapters@@number{CODE}{N}; later versions write \csname.
+AREA_NUMBER = re.compile(r"(?:\\protect[ \t]*)?(?:\\chapters@@number|\\csname[ \t]*chapters@@number\\endcsname)"
+                         r"[ \t]*\{([A-Z]+)\}[ \t]*\{([^{}]*)\}(\.)?")
 AUX_AREA = re.compile(r"\\chapters@@inarea\{([A-Z]+)\}")
 
 
