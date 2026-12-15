@@ -88,6 +88,21 @@ class StableTags(unittest.TestCase):
         self.assertEqual(self.registry.read_bytes(), expected)
         self.call(CLI, "tags", "check", "--strict")
 
+    def test_first_tag_starts_a_separate_block(self):
+        self.config["modules"]["stable-tags"]["firstTag"] = "E222"
+        self.write("config.json", json.dumps(self.config))
+        self.call(CLI, "tags", "assign")
+        rows = [line.split("\t")[0] for line in self.registry.read_text().splitlines()[1:]]
+        self.assertEqual(rows, ["2222", "E222", "E223"])
+        self.config["modules"]["stable-tags"]["firstTag"] = "2222"
+        self.write("config.json", json.dumps(self.config))
+        self.call(CLI, "tags", "assign")
+        rows = [line.split("\t")[0] for line in self.registry.read_text().splitlines()[1:]]
+        self.assertEqual(rows, ["2222", "E222", "E223"])
+        self.config["modules"]["stable-tags"]["firstTag"] = "E2I2"
+        self.write("config.json", json.dumps(self.config))
+        self.call(CLI, "tags", "assign", status=2)
+
     def test_history_and_source_violations(self):
         self.call(CLI, "tags", "assign")
         self.commit("Allocate two statement tags")

@@ -173,6 +173,13 @@ def check_revisions(registry, revisions):
         check_history(registry.entries, old, revision, restorations)
 
 
+def tag_index(tag):
+    index = 0
+    for char in tag:
+        index = index * len(ALPHABET) + ALPHABET.index(char)
+    return index
+
+
 def next_tag(index):
     chars = []
     for _ in range(4):
@@ -419,10 +426,13 @@ class Registry:
 
     def assign(self):
         index = 0
+        first = self.options.get("firstTag")
+        if first is not None:
+            if not re.fullmatch(TAG, first):
+                raise TagError(f"stable-tags.firstTag must be four characters from {ALPHABET}")
+            index = tag_index(first)
         if self.entries:
-            for char in max(self.entries):
-                index = index * len(ALPHABET) + ALPHABET.index(char)
-            index += 1
+            index = max(index, tag_index(max(self.entries)) + 1)
         additions = [f"{next_tag(index + i)}\t{sheet}\t{label}\n"
                      for i, (sheet, label) in enumerate(self.missing())]
         if not additions and self.path.exists():
