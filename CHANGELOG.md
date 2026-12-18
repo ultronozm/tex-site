@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.14.0 (2026-12-18)
 
 - Exercises can opt in to a **Tutor** control.  Copy or share a prompt for
   working through the sheet in a chat app, then paste the tutor's export to
