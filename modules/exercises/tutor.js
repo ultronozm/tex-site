@@ -136,11 +136,12 @@ export function startTutor({toggle, panel, make, solutionLink, copyText, problem
   const list = make("ul", "tutor-rows");
   const save = solutionLink("Save");
   save.hidden = true;
+  const cancel = solutionLink("Clear");
   const outcome = make("span", "");
   outcome.setAttribute("role", "status");
   const undo = solutionLink("Undo");
   undo.hidden = true;
-  form.append(label, input, error, list, save);
+  form.append(label, input, error, list, save, " ", cancel);
   menu.append(copy);
   if (typeof navigator.share === "function") menu.append(share);
   menu.append(paste);
@@ -250,6 +251,7 @@ export function startTutor({toggle, panel, make, solutionLink, copyText, problem
       list.append(item);
     }
     save.hidden = !rows.length;
+    cancel.textContent = rows.length ? "Cancel" : "Clear";
     updateSave();
   }
 
@@ -260,6 +262,20 @@ export function startTutor({toggle, panel, make, solutionLink, copyText, problem
     updatePreview(true);
   });
   list.addEventListener("change", updateSave);
+
+  // Empty the box and its preview, and close it.
+  function clearImport() {
+    input.value = "";
+    rows = [];
+    error.textContent = "";
+    list.replaceChildren();
+    save.hidden = true;
+    form.hidden = true;
+  }
+  cancel.addEventListener("click", () => {
+    clearImport();
+    paste.focus();
+  });
 
   function updatePreview(reset) {
     try {
@@ -305,6 +321,7 @@ export function startTutor({toggle, panel, make, solutionLink, copyText, problem
             if (!ids.some(id => done.has(id))) marked++;
           }
           row.checkbox.checked = false;
+          row.imported = true;
         } catch {
           solutionSaved ||= Boolean(text && saved !== text && readSolution(ids) === text);
           row.notice = "Could not finish saving this problem.";
@@ -326,7 +343,10 @@ export function startTutor({toggle, panel, make, solutionLink, copyText, problem
     outcome.textContent = solutions + " solutions saved, " + marked + " problems marked solved." +
       (blocked ? "  Review the skipped rows." : "") +
       (failed ? "  Could not finish saving in this browser." : "");
-    updatePreview();
+    // Close the box once every importable row is in; keep it while some
+    // row was skipped, failed or left unchecked.
+    if (!blocked && !failed && rows.every(row => row.imported || row.checkbox.disabled)) clearImport();
+    else updatePreview();
   });
 
   undo.addEventListener("click", () => {
@@ -359,6 +379,7 @@ export function startTutor({toggle, panel, make, solutionLink, copyText, problem
       skipped ? "Some rows could not be undone because their solutions or marks changed." : "Tutor import undone.";
     for (const row of rows) {
       if (row.checkbox) row.checkbox.checked = false;
+      row.imported = false;
     }
     updatePreview();
   });

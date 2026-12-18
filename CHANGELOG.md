@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.14.1 (2026-12-18)
+
+- Tutor: once every row of a pasted export is saved, the box empties and
+  closes; a Cancel (or Clear) link empties it at any time.
+
 ## 1.14.0 (2026-12-18)
 
 - Exercises can opt in to a **Tutor** control.  Copy or share a prompt for

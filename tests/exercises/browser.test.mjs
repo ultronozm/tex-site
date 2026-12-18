@@ -740,6 +740,14 @@ test("Tutor copies the sheet roster and previews, saves, and undoes an export", 
   assert.equal(await browser.stored(solution(1, 1)), "Existing private draft.");
   assert.equal(await browser.stored(statement(1, 1)), oldStatement);
   assert.equal(await browser.stored(done(1, 1)), "1");
+  // Importing every row empties and closes the box.
+  await browser.click(".tutor-row:nth-child(1) input");
+  await browser.click(".tutor-row:nth-child(2) input");
+  await browser.button("Save");
+  assert.equal(await browser.evaluate("document.querySelector('#tutor-export').value"), "");
+  assert.equal(await browser.evaluate("document.querySelector('.tutor-import').hidden"), true);
+  assert.equal(await browser.evaluate("document.querySelectorAll('.tutor-row').length"), 0);
+  await browser.button("Undo");
   assert.deepEqual(browser.errors, []);
 });
 
