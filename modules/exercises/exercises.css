@@ -100,6 +100,7 @@
 .progress-count,
 .progress-panel,
 .reading-toggle,
+.tutor-toggle,
 .reading-position,
 .reading-summary {
     color: #666;
@@ -109,17 +110,18 @@
 
 .progress-count,
 .reading-toggle,
+.tutor-toggle,
 .reading-position {
     margin-inline-start: 0.6em;
     font-weight: normal;
     white-space: nowrap;
 }
 
-h1 > :is(.progress-count, .reading-toggle, .reading-position) {
+h1 > :is(.progress-count, .reading-toggle, .reading-position, .tutor-toggle) {
     font-size: 0.38em;
 }
 
-.date > :is(.progress-count, .reading-toggle, .reading-position) {
+.date > :is(.progress-count, .reading-toggle, .reading-position, .tutor-toggle) {
     font-size: 0.68em;
 }
 
@@ -347,6 +349,8 @@ h1 > :is(.progress-count, .reading-toggle, .reading-position) {
     .progress-panel,
     .problem-solution,
     .reading-toggle,
+    .tutor-toggle,
+    .tutor-panel,
     .reading-position,
     .reading-card-list {
         display: none;
@@ -354,6 +358,7 @@ h1 > :is(.progress-count, .reading-toggle, .reading-position) {
 }
 
 .reading-toggle,
+.tutor-toggle,
 .reading-summary {
     min-block-size: 24px;
     padding: 0;
@@ -462,6 +467,7 @@ h1 > :is(.progress-count, .reading-toggle, .reading-position) {
 }
 
 @media (pointer: coarse), (max-width: 600px) {
+    .tutor-toggle,
     .reading-position button,
     .reading-list-card {
         min-block-size: 40px;
@@ -680,6 +686,56 @@ details.leanremark > summary {
 .feedback-menu a {
     display: inline-flex;
     align-items: center;
+}
+
+.tutor-panel:not([hidden]) {
+    box-sizing: border-box;
+    max-block-size: 45vh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    text-align: start;
+    font-size: 0.9rem;
+    padding: 0.5em 0.7em;
+    border: 1px solid light-dark(#ddd, #444);
+    border-radius: 4px;
+}
+
+.tutor-panel textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 5em;
+    font: inherit;
+}
+
+.tutor-panel textarea[hidden],
+.tutor-notice:empty,
+.tutor-rows:empty {
+    display: none;
+}
+
+.tutor-rows {
+    list-style: none;
+    margin: 0.5em 0;
+    padding: 0;
+}
+
+.tutor-row {
+    padding: 0.35em 0;
+}
+
+.tutor-row p,
+.tutor-notice {
+    margin: 0.2em 0;
+}
+
+.tutor-row pre,
+.tutor-excerpt {
+    white-space: pre-wrap;
+}
+
+.tutor-row input {
+    margin-inline-end: 0.4em;
 }
 
 .feedback-meta {

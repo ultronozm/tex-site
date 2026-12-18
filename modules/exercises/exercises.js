@@ -73,8 +73,8 @@
   let hasSource = false;
   try {
     storage = window.localStorage;
+    if (options.tutor || sources.length) storage.getItem(requireSolutionKey);
     if (sources.length) {
-      storage.getItem(requireSolutionKey);
       hasSource = sources.some(id => sourceKeys(storage, id).length);
     }
   } catch {
@@ -118,10 +118,71 @@
 (() => {
   let refreshFeedback;
   let scheduleSync;
+  let mathSources;
+  const header = document.querySelector("#title-block-header");
+  const headerLine = header?.querySelector(".date") || document.querySelector("h1.title");
+  const exerciseSelector = `${problemSelector}[data-progress-ids]`;
+  function addTutor(exerciseProblems, editors) {
+    if (!isSheet || !options.tutor || !headerLine || !exerciseProblems.length) return;
+    const problems = Array.from(exerciseProblems, problem => {
+      const ids = JSON.parse(problem.dataset.progressIds);
+      return {
+        ids, label: problem.id, number: problem.dataset.texNumber ?? "",
+        tag: problem.querySelector(":scope > .stable-tag") ? ids[0] : "",
+        editor: editors?.get(problem),
+      };
+    });
+    const stem = source.content.replace(/\.tex$/, "");
+    const sheetId = stem.match(/^\d{8}T\d{6}/)?.[0] ?? encodeURIComponent(stem);
+    const title = document.querySelector("h1.title");
+    const toggle = solutionLink("Tutor");
+    toggle.className = "tutor-toggle";
+    toggle.setAttribute("aria-expanded", "false");
+    headerLine.append(toggle);
+    const panel = make("div", "tutor-panel mathjax_ignore");
+    panel.id = "tutor-panel";
+    panel.hidden = true;
+    toggle.setAttribute("aria-controls", panel.id);
+    if (header) header.append(panel);
+    else headerLine.after(panel);
+    const load = async () => {
+      toggle.disabled = true;
+      try {
+        const {startTutor} = await import("./tutor.js");
+        startTutor({
+          toggle, panel, make, solutionLink, copyText, problems, sheetId,
+          title: () => title ? sourceText(title).trim() : document.title,
+          instruction: options.tutor.instruction,
+          progress: storage && {
+            storage, prefix, solutionPrefix, snapshotPrefix, requireSolutionKey,
+            readDone, readSolution, saveSolution, writeProgress,
+            refresh() {
+              render();
+              solutionEditors.forEach(update => update());
+              refreshFeedback?.();
+            },
+          },
+        });
+        toggle.removeEventListener("click", load);
+      } catch {
+        panel.replaceChildren(make("p", "", "Could not load Tutor.  Try again."));
+        panel.hidden = false;
+        toggle.setAttribute("aria-expanded", "true");
+      } finally {
+        toggle.disabled = false;
+        toggle.focus({preventScroll: true});
+      }
+    };
+    toggle.addEventListener("click", load);
+  }
+
   if (!storage) {
+    const exerciseProblems = shared || (isSheet && options.tutor)
+      ? document.querySelectorAll(exerciseSelector) : [];
+    addTutor(exerciseProblems);
     // Public threads remain readable even when the editor cannot store progress.
     if (shared) {
-      for (const problem of document.querySelectorAll(`${problemSelector}[data-progress-ids]`)) {
+      for (const problem of exerciseProblems) {
         const area = make("div", "problem-solution");
         problem.append(area);
         const heading = problem.querySelector(":scope > p:first-of-type > strong:first-child");
@@ -273,11 +334,10 @@
     return button;
   }
 
-  let mathSources;
   function sourceText(node, heading) {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent.replace(/\s+/g, " ");
     if (node.nodeType !== Node.ELEMENT_NODE || node === heading ||
-        node.matches(".stable-tag, .item-tools, .item-links-popover, .problem-hint, .used-in, .leanremark, .problem-solution, .reading-toggle, .reading-position, .progress-count")) return "";
+        node.matches(".stable-tag, .item-tools, .item-links-popover, .problem-hint, .used-in, .leanremark, .problem-solution, .reading-toggle, .reading-position, .progress-count, .tutor-toggle")) return "";
     if (node.matches("mjx-container")) {
       if (!mathSources) {
         mathSources = new WeakMap();
@@ -1119,7 +1179,7 @@
         if (saved && viewer.hidden && (!editor || editor.hidden)) showViewer();
       },
     });
-    return open;
+    return {open, captureStatement, hasUnsavedEdits: () => Boolean(editor && !editor.hidden && dirty)};
   }
 
   function render() {
@@ -1159,7 +1219,9 @@
   const reviewIds = new Set(indexReviews.flatMap(([, ids]) => ids));
   const problems = [];
   const reviews = [];
-  for (const problem of document.querySelectorAll(`${problemSelector}[data-progress-ids]`)) {
+  const exerciseProblems = document.querySelectorAll(exerciseSelector);
+  const tutorEditors = new Map();
+  for (const problem of exerciseProblems) {
     const ids = JSON.parse(problem.dataset.progressIds);
     const heading = problem.querySelector(":scope > p:first-of-type > strong:first-child");
     if (!heading) continue;
@@ -1169,7 +1231,8 @@
     } else {
       problems.push(ids);
     }
-    const editSolution = addSolutionEditor(problem, ids, heading);
+    const editor = addSolutionEditor(problem, ids, heading);
+    if (options.tutor) tutorEditors.set(problem, editor);
 
     const button = document.createElement("button");
     button.type = "button";
@@ -1199,7 +1262,7 @@
           ids.forEach(id => writeProgress(prefix + id, null));
         } else {
           if (storage.getItem(requireSolutionKey) === "1" && !readSolution(ids)) {
-            editSolution(true);
+            editor.open(true);
             return;
           }
           writeProgress(prefix + ids[0], "1");
@@ -1211,10 +1274,10 @@
     });
   }
 
-  const headerLine = document.querySelector("#title-block-header .date") || document.querySelector("h1.title");
   if (headerLine && (problems.length || reviews.length)) {
     renderers.push(addCount(headerLine, problems, reviews, false));
   }
+  addTutor(exerciseProblems, tutorEditors);
 
   const sheetSelector = "a[data-sheet-progress]";
   const sheetCounts = new WeakMap();
@@ -1852,7 +1915,9 @@
   list.setAttribute("aria-label", "Choose a card");
   counter.setAttribute("aria-controls", list.id);
   position.append(previous, counter, next, back);
-  (header.querySelector(".date") || header.querySelector(".title")).append(toggle, position);
+  const headerLine = header.querySelector(".date") || header.querySelector(".title");
+  headerLine.insertBefore(toggle, headerLine.querySelector(".tutor-toggle"));
+  headerLine.append(position);
   header.append(list);
 
   let deck, cards, hiddenHints, restoreNodes, restoreHints;

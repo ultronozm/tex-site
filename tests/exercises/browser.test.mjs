@@ -675,6 +675,139 @@ test("new client resolves its nested word list and reproduces the workbook feedb
   assert.deepEqual(browser.errors, []);
 });
 
+test("Tutor copies the sheet roster and previews, saves, and undoes an export", {timeout: 30000}, async t => {
+  const options = {};
+  const web = site({sync: false, feedback: false, review: true, options});
+  const browser = await openBrowser(t, web);
+  await browser.init(`Object.defineProperty(navigator, "clipboard", {value: {
+    writeText(text) { window.tutorPrompt = text; return Promise.resolve(); },
+    readText() { throw new Error("Unexpected clipboard read"); },
+  }});`);
+  const oldStatement = JSON.stringify({...snapshot, number: "2"});
+  await seed(browser, {[done(1, 1)]: "1", [solution(1, 1)]: "Existing private draft.",
+    [statement(1, 1)]: oldStatement, [feedbackKey(1)]: JSON.stringify(feedback)});
+  await browser.go(root + "sheet.html", mark(0));
+  assert.equal(await browser.evaluate("document.querySelector('.tutor-toggle')"), null);
+  options.tutor = true;
+  await browser.go(root + "index.html", indexCount);
+  assert.equal(await browser.evaluate("document.querySelector('.tutor-toggle')"), null);
+  await browser.go(root + "sheet.html?private=1#pr:three", ".date .reading-toggle + .tutor-toggle");
+  assert.equal(web.requests.some(([url]) => url.endsWith("/tutor.js")), false);
+
+  await browser.click(".tutor-toggle");
+  await until(() => browser.evaluate("Boolean(document.querySelector('.tutor-panel .feedback-menu'))"),
+    "Tutor menu did not load");
+  await browser.button("Copy tutor prompt");
+  const prompt = await browser.evaluate("window.tutorPrompt");
+  assert.match(prompt, /^You are a Socratic tutor/);
+  assert.ok(prompt.includes("Sheet title: Test sheet\nSheet id: 20261218T120000"));
+  assert.ok(prompt.includes("Page URL: " + root + "sheet.html\nSource URL: " + root + "sheet.txt"));
+  assert.ok(prompt.endsWith("Problems (key, number, status):\nTAG1 1 open\nTAG2 2 solved\npr:three 3 open\nTAG4 4 open"));
+  assert.doesNotMatch(prompt, /Existing private draft|An older review/);
+  assert.equal(web.requests.some(([url]) => url.endsWith("/sheet.txt")), false);
+
+  await browser.button("Paste from tutor");
+  assert.equal(await browser.accessibleName("#tutor-export"), "Paste the tutor's export here");
+  const imported = String.raw`An argument with \(x\) and <img src=invalid>.`;
+  await browser.fill("#tutor-export", [
+    "%% tutor-export 20261218T120000", "%% problem TAG1 1 solved", imported,
+    "%% problem pr:two 2 draft", "Replacement argument.", "%% end 2",
+  ].join("\n"));
+  const selection = () => browser.evaluate("[...document.querySelectorAll('.tutor-row input')].map(box => box.checked)");
+  assert.deepEqual(await selection(), [true, false]);
+  assert.match(await browser.text(".tutor-row:nth-child(2)"), /replaces your saved solution/);
+  await browser.button("Save");
+  assert.equal(await browser.stored(solution(0)), imported);
+  assert.equal(await browser.stored(done(0)), "1");
+  assert.equal(await browser.stored(solution(1, 1)), "Existing private draft.");
+  assert.equal(await browser.stored(done(1, 1)), "1");
+  assert.match((JSON.parse(await browser.stored(statement(0)))).statement, /The statement of problem 1\./);
+  assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(mark(0))}).getAttribute("aria-pressed")`), "true");
+  await browser.button("View solution");
+  assert.match(await browser.text(problem(0) + " .solution-viewer"), /<img src=invalid>/);
+  assert.equal(await browser.evaluate("document.querySelector('.solution-viewer img')"), null);
+  assert.match(await browser.text("#tutor-panel"), /1 solutions saved, 1 problems marked solved\./);
+  await browser.button("Undo");
+  for (const key of [solution(0), done(0), statement(0)]) assert.equal(await browser.stored(key), null);
+
+  // An explicit replacement migrates an older ID.  Undo restores the exact records.
+  await browser.click(".tutor-row:nth-child(2) input");
+  await browser.button("Save");
+  assert.equal(await browser.stored(solution(1)), "Replacement argument.");
+  assert.equal(await browser.stored(solution(1, 1)), null);
+  await browser.button("Undo");
+  assert.equal(await browser.stored(solution(1)), null);
+  assert.equal(await browser.stored(solution(1, 1)), "Existing private draft.");
+  assert.equal(await browser.stored(statement(1, 1)), oldStatement);
+  assert.equal(await browser.stored(done(1, 1)), "1");
+  assert.deepEqual(browser.errors, []);
+});
+
+test("Tutor still offers the configured prompt when storage is denied", {timeout: 30000}, async t => {
+  const browser = await openBrowser(t, site({sync: false, feedback: false,
+    options: {tutor: {instruction: "Use this custom instruction."}}}));
+  await browser.init(`Object.defineProperty(window, "localStorage", {
+    get() { throw new DOMException("Denied", "SecurityError"); },
+  });
+  Object.defineProperty(navigator, "clipboard", {value: undefined});
+  document.execCommand = () => false;
+  navigator.share = ({text}) => { window.sharedPrompt = text; };`);
+  await browser.go(root + "sheet.html", ".tutor-toggle");
+  await browser.click(".tutor-toggle");
+  await until(() => browser.evaluate("Boolean(document.querySelector('.tutor-panel .feedback-menu'))"),
+    "Tutor menu did not load");
+  await browser.button("Copy tutor prompt");
+  await until(() => browser.evaluate("!document.querySelector('.tutor-prompt').hidden"), "No prompt fallback");
+  const prompt = await browser.evaluate("document.querySelector('.tutor-prompt').value");
+  assert.match(prompt, /^Use this custom instruction\./);
+  assert.doesNotMatch(prompt, /[1234] solved/);
+  assert.match(await browser.text(".tutor-notice"), /Browser storage is unavailable/);
+  assert.equal(await browser.evaluate("[...document.querySelectorAll('.tutor-panel button')].find(button => button.textContent === 'Paste from tutor').disabled"), true);
+  await browser.button("Share tutor prompt…");
+  assert.equal(await browser.evaluate("window.sharedPrompt"), prompt);
+  assert.deepEqual(browser.errors, []);
+});
+
+test("Tutor protects unsaved edits and reports a partial save", {timeout: 30000}, async t => {
+  const browser = await openBrowser(t, site({sync: false, feedback: false, options: {tutor: true}}));
+  await seed(browser, {[requireKey]: "1"});
+  await browser.go(root + "sheet.html", ".tutor-toggle");
+  await browser.evaluate(`{
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if ([${JSON.stringify(solution(0))}, ${JSON.stringify(done(2))}].includes(key)) {
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      return setItem.call(this, key, value);
+    };
+  }`);
+  await browser.click(mark(0));
+  await browser.fill(textarea(0), "Unsaved editor text.");
+  await browser.click(".tutor-toggle");
+  await until(() => browser.evaluate("Boolean(document.querySelector('.tutor-panel .feedback-menu'))"),
+    "Tutor menu did not load");
+  await browser.button("Paste from tutor");
+  const input = [
+    "%% tutor-export 20261218T120000", "%% problem TAG1 1 solved", "Tutor's first solution.",
+    "%% problem TAG2 2 solved",
+    "%% problem pr:three 3 solved", "Tutor's third solution.", "%% end 3",
+  ].join("\n");
+  await browser.fill("#tutor-export", input);
+  assert.match(await browser.text(".tutor-row:nth-child(2)"), /Write a solution before marking this problem solved/);
+  await browser.button("Save");
+  assert.match(await browser.text(".tutor-row:nth-child(1)"), /open solution editor/);
+  assert.equal(await browser.evaluate("document.getElementById('tutor-export').value"), input);
+  assert.equal(await browser.stored(solution(0)), null);
+  assert.equal(await browser.stored(done(1)), null);
+  assert.equal(await browser.stored(solution(2)), "Tutor's third solution.");
+  assert.equal(await browser.stored(done(2)), null);
+  assert.match(await browser.text("#tutor-panel"), /1 solutions saved, 0 problems marked solved.*Could not finish saving/);
+  await browser.button("Undo");
+  assert.equal(await browser.stored(solution(2)), null);
+  assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(textarea(0))}).value`), "Unsaved editor text.");
+  assert.deepEqual(browser.errors, []);
+});
+
 test("the default client uses only local state and restores a deliberate reading choice", {timeout: 30000}, async t => {
   const local = "another-site:";
   const web = site({sync: false, feedback: false, id: "another-site"});

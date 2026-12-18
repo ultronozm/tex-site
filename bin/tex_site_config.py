@@ -29,9 +29,10 @@ yax
 
 STRINGS = [str]
 DOCUMENT_SWITCH = object()
+TUTOR = object()
 MODULES_DIRECTORY = Path(__file__).resolve().parent.parent / "modules"
 OPTION_TYPES = {
-    "string": str, "strings": STRINGS, "boolean": bool, "document-switch": DOCUMENT_SWITCH,
+    "string": str, "strings": STRINGS, "boolean": bool, "document-switch": DOCUMENT_SWITCH, "tutor": TUTOR,
 }
 
 
@@ -121,6 +122,11 @@ def validate(value, schema, location, errors):
             validate(value, {"exclude": STRINGS}, location, errors)
         elif not isinstance(value, bool):
             errors.append(f"{location}: expected a boolean or an object with an exclude array")
+    elif schema is TUTOR:
+        if isinstance(value, dict):
+            validate(value, {"instruction": str}, location, errors)
+        elif value is not True:
+            errors.append(f"{location}: expected true or an object with an optional instruction string")
     elif isinstance(schema, dict) and isinstance(value, dict):
         for key, child in value.items():
             field = f"{location}.{key}"

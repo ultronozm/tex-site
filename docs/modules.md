@@ -47,6 +47,7 @@ recovery of solutions whose exercises no longer appear in the collection.
 | `indexLinks` | `"all"` | Annotate every index link to an opted-in sheet.  Set `"chapters"` to show counts on chapter entries only, with the explicit link opt-in described below. |
 | `sync.endpoint` | Unset | URL of the site's independently deployed sync Worker. |
 | `shared` | Unset | Add a closed [Shared solutions](#shared-solutions) discussion to each labeled exercise. |
+| `tutor` | Unset | Enable [Tutor](#tutor) with `true` or with an object containing an optional `instruction` string. |
 | `feedback.providers` | `[]` | Enable feedback and copy-prompt controls using `"anthropic"`, `"openai"`, or both.  The first is the default for a new reader. |
 | `feedback.models` | `claude-sonnet-5-5`, `gpt-6.2-sol` | Override the default model ID for each enabled provider, using the provider name as the key.  Readers can choose their own model in the index settings. |
 | `feedback.preamble` | Uses `site.title` | Opening text for the prompt.  The site ID is used when the title is absent. |
@@ -409,9 +410,34 @@ client uses the existing `/v1/` wire format and the literal
 eventually consistent.  It expires records after about one year of
 inactivity, and each encrypted snapshot is limited to 256 KiB.
 
+### Tutor
+
+Set `"tutor": true` in `modules.exercises` to add **Tutor** beside
+**One at a time** on sheets with labeled problems.  **Copy tutor prompt**
+gives the reader a prompt to paste into a chat app.  **Share tutor prompt…**
+opens the browser's share sheet where supported.  The prompt contains the
+sheet title, ID, links, and the full problem list with completion status.
+Pasting or sharing it sends those details to the chosen app.  Drafts,
+feedback, and credentials stay out of the prompt.
+
+The default instructions ask the tutor to fetch the sheet's LaTeX source,
+help the reader one step at a time, and return solutions and completion
+marks in one code block when asked to **export**.  Copy that code block and
+paste it into **Paste from tutor**.  Review the preview before saving.
+Replacements and warnings start unchecked.  Use **Undo** to restore the
+previous solutions and completion marks before leaving the page.  Imported
+solutions are saved in the browser like typed solutions and participate in
+encrypted sync when configured.  Tutor itself makes no chat API requests.
+
+Use `"tutor": {"instruction": "..."}` to replace the default instructions.
+Include the [export format](../modules/exercises/tutor.js) in the replacement
+if readers will import solutions.  The client appends the sheet details and
+problem list.  Tutor publishes the same public `STEM.txt` source companion
+as feedback, including on sites that enable Tutor alone.
+
 ### Feedback setup
 
-With one or more providers enabled, the build publishes a public companion
+With one or more providers or Tutor enabled, the build publishes a public companion
 `STEM.txt` for each opted-in sheet with labeled exercises.  This file
 contains comment-stripped TeX, notation definitions, and markers identifying
 where each exercise ends.  Reserve that output filename for the build.

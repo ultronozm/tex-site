@@ -105,7 +105,8 @@ def check_exercises(root):
             assert not page.item_links
     module = root / "tex-site/exercises"
     assert {path.relative_to(module).as_posix() for path in module.rglob("*") if path.is_file()} == {
-        "exercises.js", "exercises.css", "sync.js", "feedback.js", "worker/wordlist.txt", "worker/wordlist.LICENSE",
+        "exercises.js", "exercises.css", "sync.js", "feedback.js", "tutor.js",
+        "worker/wordlist.txt", "worker/wordlist.LICENSE",
     }
     text = (root / "exercises.txt").read_text(encoding="utf-8")
     assert "\\title{Parity exercises}" in text

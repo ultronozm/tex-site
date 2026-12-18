@@ -25,7 +25,7 @@ from tex_site_chapters import (chapter_changes, changed_chapter_keys, chapters_o
 from tex_site_collection import CollectionError, site_path
 from tex_site_config import ConfigError, JobLog, MODULES, read_config, warn
 from tex_site_jobs import JobsError, default_jobs, mentioned_notes, parse_jobs, run_ordered
-from tex_site_exercises import (AliasError, exercise_documents, feedback_options, index_chapter_pages,
+from tex_site_exercises import (AliasError, context_options, exercise_documents, index_chapter_pages,
                                 publish_context, published_progress_ids, read_aliases,
                                 registry_progress_id, update_flowcharts, validate_alias_tags,
                                 validate_aliases)
@@ -653,7 +653,7 @@ def build_tex(selected, settings, env, restore, failures, inputs, tracked, conte
                 with lock:
                     context(name)
             except (OSError, ValueError, IndexError) as error:
-                warn(f"{name}: feedback context: {error}", log)
+                warn(f"{name}: exercise context: {error}", log)
                 return False
         log.print(f"OK{phase}: {name}")
         with lock:
@@ -933,7 +933,7 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     old_contexts = context_paths(previous)
     for path in old_contexts:
         name = path.with_suffix(".tex").name
-        if name in documents and feedback_options(config, name) and not path.is_file():
+        if name in documents and context_options(config, name) and not path.is_file():
             selected.add(name)
     tex = sorted(name for name in selected if name.endswith(".tex"))
     # Counts and destinations depend on the built sheets, including carried pages.
@@ -947,7 +947,7 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     built_contexts = set()
 
     def context(name):
-        options = feedback_options(config, name)
+        options = context_options(config, name)
         target = Path(name).with_suffix(".txt")
         if options and publish_context(name, options, protected):
             contexts.add(target)
@@ -1207,12 +1207,12 @@ def convert(args):
             flowchart_ids = validate_aliases({file.name}, exercise_options, aliases, tags=tags, require_targets=False)
         else:
             flowchart_ids = {}
-        options = feedback_options(config, file.name)
+        options = context_options(config, file.name)
         if options:
             try:
                 publish_context(file.name, options, source_path_guard())
             except (OSError, ValueError, IndexError) as error:
-                raise SiteError(f"{file}: feedback context: {error}") from error
+                raise SiteError(f"{file}: exercise context: {error}") from error
         hook_ok = after_convert(file.name, config.get("build", {}), env)
         update_flowcharts(file.with_suffix(".html"), flowchart_ids)
         copy_assets(config, read_metadata())

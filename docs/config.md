@@ -176,6 +176,7 @@ See [Modules](modules.md) for examples and browser behavior.
 | `modules.exercises.indexLinks` | String | `"all"` | `"chapters"` limits index counts to chapter entries and explicitly marked links. |
 | `modules.exercises.progressPages` | Array of strings | `[]` | Org basename globs for [progress counts and Continue](modules.md#progress-on-org-pages). |
 | `modules.exercises.importFrom` | Array of strings | `[]` | [Import reader data](modules.md#merging-reader-data) from other site IDs on this origin. |
+| `modules.exercises.tutor` | `true` or object | Omitted | Enable the [Tutor control](modules.md#tutor).  Use `{"instruction": "..."}` to replace the default tutoring instructions. |
 | `modules.exercises.shared.overrides` | Array of objects | `[]` | [Route problem discussions](modules.md#discussion-overrides) by TeX basename and optionally set `termPrefix`. |
 
 The comments widget checks required values in the browser and stays hidden

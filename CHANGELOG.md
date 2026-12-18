@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Exercises can opt in to a **Tutor** control.  Copy or share a prompt for
+  working through the sheet in a chat app, then paste the tutor's export to
+  preview and save solutions and completion marks with Undo.
+
 ## 1.13.0 (2026-12-16)
 
 - Build TeX notes in parallel, up to `--jobs N` at once for `build` and

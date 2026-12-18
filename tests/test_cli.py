@@ -710,6 +710,7 @@ class RepositoryTest(unittest.TestCase):
             ("feedback", {"providers": ["anthropic", "anthropic"]}),
             ("feedback", {"providers": ["unknown"]}),
             ("feedback", {"models": {"openai": False}}),
+            ("tutor", False), ("tutor", None), ("tutor", "true"), ("tutor", {"instruction": False}),
         ):
             with self.subTest(key=key, value=value):
                 write("config.json", json.dumps({
@@ -728,6 +729,26 @@ class RepositoryTest(unittest.TestCase):
         config["modules"]["exercises"]["reviewLabels"] = []
         write("config.json", json.dumps(config))
         self.assertEqual(cli.read_config()[0], config)
+
+    def test_tutor_publishes_exercise_context_without_feedback(self):
+        config = {"site": {"id": "test"}, "modules": {"exercises": {"documents": ["sheet.tex"]}}}
+        exercises = config["modules"]["exercises"]
+        write("sheet.tex", "\\begin{document}\n\\begin{problem}\\label{pr:one}\nA problem.\n"
+              "\\end{problem}\n\\end{document}\n")
+        write("sheet.html", '<head><meta name="tex-site:source" content="sheet.tex"></head>'
+              '<div class="problem" id="pr:one" data-progress-ids=\'["sheet.tex#pr:one"]\'></div>')
+        self.assertIsNone(cli.context_options(config, "sheet.tex"))
+        for tutor in (True, {}, {"instruction": "Help me work through the sheet."}):
+            with self.subTest(tutor=tutor):
+                exercises["tutor"] = tutor
+                write("config.json", json.dumps(config))
+                settings = cli.read_config()[0]
+                self.assertEqual(settings, config)
+                self.assertIsNone(cli.context_options(settings, "other.tex"))
+                options = cli.context_options(settings, "sheet.tex")
+                self.assertEqual(cli.publish_context("sheet.tex", options, lambda _: False), Path("sheet.txt"))
+                self.assertIn("% End problem: sheet.tex#pr:one\n", Path("sheet.txt").read_text())
+                self.assertIn('rel="alternate" type="text/plain" href="sheet.txt"', Path("sheet.html").read_text())
 
     def test_migration_options_validate_namespaces_and_discussion_routes(self):
         settings = {"repo": "owner/site", "repoId": "repo", "category": "General", "categoryId": "id"}
