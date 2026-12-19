@@ -654,10 +654,11 @@ alone or in fragments converted without the preamble."
                                           (plist-get document :labels) original))
                         (setq href (concat (plist-get document :html) "#" original))
                         (cl-return)))))
-      (let ((text (xml-escape-string (or number "??"))))
+      ;; Escaping may run regexp functions, which would clobber the match.
+      (let ((text (save-match-data (xml-escape-string (or number "??")))))
         (replace-match (if eqref (concat "(" text ")") text) t t nil 4))
       (when href
-        (replace-match (xml-escape-string href) t t nil 1))))
+        (replace-match (save-match-data (xml-escape-string href)) t t nil 1))))
   (goto-char (point-min))
   (let ((stems (mapcar (lambda (doc)
                          (file-name-sans-extension (plist-get doc :aux)))

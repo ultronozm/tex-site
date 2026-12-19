@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.2 (2026-12-19)
+
+- Fix a crash of the HTML converter when a reference's label number
+  contains a character that XML escaping changes (for example the
+  apostrophe of \(K5'\)): escaping no longer clobbers the match data.
+
 ## 1.14.1 (2026-12-18)
 
 - Tutor: once every row of a pasted export is saved, the box empties and

@@ -100,6 +100,21 @@
     (should (string-search "toggle-proof" (substring html (string-search "<script>" html))))
     (should-not (string-search "data-default-text" html))))
 
+;; A label number with a character that XML escaping changes (here an
+;; apostrophe, as LaTeX writes for K5\ensuremath{'}) used to clobber the
+;; match data before the reference text was replaced.
+(ert-deftest tex2html-test-reference-number-needs-escaping ()
+  "A reference whose number needs XML escaping is resolved."
+  (with-temp-buffer
+    (insert "<p>See (<a href=\"#dfr:K5p\" data-reference-type=\"ref\""
+            " data-reference=\"dfr:K5p\">[dfr:K5p]</a>).</p>")
+    (let ((labels (make-hash-table :test 'equal)))
+      (puthash "dfr:K5p" "K5'" labels)
+      (cl-letf (((symbol-function 'tex2html--label-number)
+                 (lambda (table label) (gethash label table))))
+        (tex2html--fix-references labels nil))
+      (should (string-search "data-reference=\"dfr:K5p\">K5&apos;</a>" (buffer-string))))))
+
 (ert-deftest tex2html-test-postprocess ()
   "The whole post-processing, on a note with an aux file."
   (let* ((dir (make-temp-file "tex2html-test" t))
