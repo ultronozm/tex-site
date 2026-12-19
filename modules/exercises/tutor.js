@@ -141,7 +141,11 @@ export function startTutor({toggle, panel, make, solutionLink, copyText, problem
   outcome.setAttribute("role", "status");
   const undo = solutionLink("Undo");
   undo.hidden = true;
-  form.append(label, input, error, list, save, " ", cancel);
+  // Save and Cancel sit above the rows, so they stay in view however many
+  // problems the export has.
+  const actions = make("div", "tutor-actions");
+  actions.append(save, " ", cancel);
+  form.append(label, input, error, actions, list);
   menu.append(copy);
   if (typeof navigator.share === "function") menu.append(share);
   menu.append(paste);

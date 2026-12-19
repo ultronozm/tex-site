@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.14.3 (2026-12-19)
+
+- Tutor: Save and Cancel sit just under the paste field, above the
+  preview rows, so they are visible without scrolling.
+
 ## 1.14.2 (2026-12-19)
 
 - Fix a crash of the HTML converter when a reference's label number

@@ -714,6 +714,10 @@ details.leanremark > summary {
     display: none;
 }
 
+.tutor-actions {
+    margin: 0.4em 0 0;
+}
+
 .tutor-rows {
     list-style: none;
     margin: 0.5em 0;
