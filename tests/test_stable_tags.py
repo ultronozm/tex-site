@@ -66,6 +66,71 @@ class StableTags(unittest.TestCase):
     def write(self, name, text):
         (self.root / name).write_text(text, encoding="utf-8")
 
+    def test_area_labels_in_built_sheets_search_tags_and_goal_pages(self):
+        stem = Path(FIRST).stem
+        self.config["modules"].update({
+            "chapters": {"index": "goal.org", "book": {}},
+            "reference-previews": {},
+            "search": {"chapterMeta": "tex-site:chapter"},
+            "exercises": {"documents": ["*"], "progressPages": ["goal.org"], "indexLinks": "chapters"},
+        })
+        self.write("config.json", json.dumps(self.config))
+        self.write("index.org", '#+TITLE: All\n#+HTML: <p data-exercises-continue="all" hidden></p>\n')
+        self.write("goal.org", "#+TITLE: Goal\n* Part I\n:PROPERTIES:\n:LABEL_PREFIX: TEN\n:END:\n"
+                   f"- [[file:{stem}.html][One]]\n"
+                   "* Part II\n:PROPERTIES:\n:LABEL_PREFIX: ERH\n:END:\n- [[file:other.html][Two]]\n")
+        for file, external, text in (
+                (FIRST, "", ""),
+                ("other.tex", rf"\externaldocument[t-]{{{stem}}}", r"Compare Problem~\ref{t-pr:one}.")):
+            self.write(file, r"""\documentclass{article}
+\usepackage{xr-hyper}
+\usepackage{hyperref}
+""" + external + r"""
+\newcounter{chap}\input{chapters}\chapnumber{\jobname}
+\renewcommand{\thesection}{\thechap.\arabic{section}}
+\newtheorem{problem}{Problem}[section]
+\title{Test sheet}
+\begin{document}
+\maketitle
+\section{Start}\label{sec:start}
+\begin{problem}\label{pr:one} Try it. \end{problem}
+See Problem~\ref{pr:one}.
+""" + text + r"""
+\end{document}
+""")
+        self.commit("Make a goal page")
+        self.call(CLI, "chapters", "update")
+        self.call(CLI, "tags", "assign")
+        self.commit("Assign chapter labels and tags")
+        self.call(CLI, "build", "--all", "--previous", "", "--strict")
+        page = (self.root / (stem + ".html")).read_text()
+        # A sheet omits its own area code below the chapter.
+        for text in ("<title>TEN 1. Test sheet</title>", 'class="title">TEN 1. Test sheet',
+                     'name="tex-site:chapter" content="TEN 1"', "§1.1. Start",
+                     "Problem 1.1.1", 'data-reference="pr:one">1.1.1</a>'):
+            self.assertIn(text, page)
+        self.assertNotIn("TEN 1.1", page)
+        self.assertIn(r"{{\csname chapters@@number\endcsname {TEN} {1}.1.1}",
+                      (self.root / (stem + ".aux")).read_text())
+        other = (self.root / "other.html").read_text()
+        self.assertIn('data-reference="t-pr:one">TEN 1.1.1</a>', other)
+        self.assertIn("§1.1. Start", other)
+        self.assertTrue((self.root / "book.pdf").is_file())
+        # Outside the sheets, the numbers stand beside the chapter's label.
+        self.assertIn("Chapter TEN 1", (self.root / "tag/2222.html").read_text())
+        tags = (self.root / "tags.html").read_text()
+        self.assertRegex(tags, r"<td>TEN 1</td><td><a href=\"[^\"]+#pr:one\">Problem 1\.1\.1</a>")
+        self.assertIn("Tag 2224 is Problem 1.1.1 of Chapter TEN 1:", (self.root / "tag/2224.html").read_text())
+        rows = json.loads((self.root / "search.json").read_text())["rows"]
+        self.assertIn(["TEN 1", stem + ".html#pr:one", "Problem 1.1.1", "Try it."], rows)
+        self.assertIn(["ERH 1", "other.html#pr:one", "Problem 1.1.1", "Try it."], rows)
+        landing = (self.root / "index.html").read_text()
+        self.assertIn('id="tex-site-exercise-sheets"', landing)
+        self.assertIn('[["pr:one","Problem 1.1.1"]]', landing)
+        self.assertEqual(len(ExercisePage(self.root / "goal.html").sheet_links), 2)
+        rebuilt = self.call(CLI, "build", "--previous", "", "--since", "HEAD", "--force", FIRST)
+        self.assertIn("Org files to build: goal.org", rebuilt)
+
     def test_assignment_and_scope(self):
         before = self.registry.read_bytes()
         self.call(CLI, "tags", "check", "--strict", status=1)
@@ -87,6 +152,21 @@ class StableTags(unittest.TestCase):
         self.call(CLI, "tags", "assign")
         self.assertEqual(self.registry.read_bytes(), expected)
         self.call(CLI, "tags", "check", "--strict")
+
+    def test_first_tag_starts_a_separate_block(self):
+        self.config["modules"]["stable-tags"]["firstTag"] = "E222"
+        self.write("config.json", json.dumps(self.config))
+        self.call(CLI, "tags", "assign")
+        rows = [line.split("\t")[0] for line in self.registry.read_text().splitlines()[1:]]
+        self.assertEqual(rows, ["2222", "E222", "E223"])
+        self.config["modules"]["stable-tags"]["firstTag"] = "2222"
+        self.write("config.json", json.dumps(self.config))
+        self.call(CLI, "tags", "assign")
+        rows = [line.split("\t")[0] for line in self.registry.read_text().splitlines()[1:]]
+        self.assertEqual(rows, ["2222", "E222", "E223"])
+        self.config["modules"]["stable-tags"]["firstTag"] = "E2I2"
+        self.write("config.json", json.dumps(self.config))
+        self.call(CLI, "tags", "assign", status=2)
 
     def test_history_and_source_violations(self):
         self.call(CLI, "tags", "assign")

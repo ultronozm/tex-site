@@ -91,6 +91,108 @@ class BookTest(unittest.TestCase):
         self.assertEqual(proc.returncode, status, proc.stdout[-4000:] + proc.stderr[-4000:])
         return proc.stdout
 
+    def init_site(self):
+        self.command("git", "init", "-qb", "main")
+        self.command("git", "config", "user.name", "tex-site tests")
+        self.command("git", "config", "user.email", "test@example.invalid")
+        self.command("git", "config", "commit.gpgsign", "false")
+        self.command("git", "add", ".")
+
+    def test_validate_books(self):
+        book = {"index": "one.org", "output": "one.pdf"}
+        for settings, reason in (
+            ({"books": [book], "book": {}}, "either book or books"),
+            ({"books": [{}]}, "index"),
+            ({"books": [{"index": "one.org"}]}, "output"),
+            ({"books": [dict(book, index="../one.org")]}, "index"),
+            ({"books": [dict(book, output="../one.pdf")]}, "output"),
+            ({"books": [book, dict(book, name="two")]}, "distinct PDF"),
+            ({"books": [book, dict(book, output="other/one.pdf")]}, "unique name"),
+            ({"books": [dict(book, name="a)b")]}, "name"),
+            ({"books": [dict(book, frontLinks=[""])]}, "frontLinks"),
+        ):
+            with self.subTest(settings=settings), self.assertRaisesRegex(ConfigError, reason):
+                read_config(self.write("config.json", json.dumps({"modules": {"chapters": settings}})))
+
+    def test_two_books_follow_their_guides_and_rebuild_independently(self):
+        books = [{"output": "pdfs/first.pdf", "name": "one", "index": "one.org",
+                  "title": "First volume", "frontLinks": ["Overview"], "linkText": "Read one"},
+                 {"output": "two.pdf", "index": "two.org", "linkText": "Read two"}]
+        config = {"exclude": ["book-link.org", "parts.org"],
+                  "modules": {"chapters": {"index": "all.org", "books": books}}}
+        self.write("config.json", json.dumps(config))
+        self.write("index.org", '#+TITLE: Library\n#+INCLUDE: "book-link.org"\n\n'
+                   '{{{book-link-one}}} and {{{book-link-two}}}\n')
+        self.write("all.org", '#+INCLUDE: "one.org"\n#+INCLUDE: "two.org"\n')
+        self.write("one.org", '#+TITLE: First guide\n#+INCLUDE: "book-link.org"\n\n'
+                   '[[file:z.html][Overview]] {{{book-link-one}}}\n\n* First\n- [[file:a.html][1. Alpha]]\n')
+        self.write("two.org", '#+TITLE: Second volume\n#+INCLUDE: "book-link.org"\n\n'
+                   '{{{book-link-two}}} Total: {{{book-pages-two}}}\n\n#+INCLUDE: "parts.org"\n')
+        self.write("parts.org", "* Second\n- [[file:b.html][2. Beta]]\n"
+                   "* Another area\n:PROPERTIES:\n:LABEL_PREFIX: XYZ\n:END:\n- [[file:c.html][XYZ 1. Gamma]]\n")
+        self.write("book-link.org", "#+MACRO: book-link-one offline\n#+MACRO: book-link-two offline\n"
+                   "#+MACRO: book-pages-two offline\n")
+        for stem in "zabc":
+            self.write(f"{stem}.tex", rf"\documentclass{{article}}\begin{{document}}Sheet {stem}\end{{document}}")
+        self.init_site()
+        self.command(CLI, "chapters", "update")
+        self.command("git", "add", "chapters.tex")
+        self.command("git", "commit", "-qm", "Two guides")
+        self.command(CLI, "build", "--all", "--previous", "", "--strict")
+        first, second = [self.site / book["output"] for book in books]
+        for output, title, markers in ((first, "First volume", ["z", "a"]),
+                                       (second, "Second volume", ["b", "c"])):
+            self.assertRegex(self.command("pdfinfo", output), rf"Title:\s+{title}\b")
+            pages = self.command("pdftotext", output, "-").split("\f")
+            self.assertIn(title, pages[0])
+            self.assertEqual(len(pages), 5)
+            for page, marker in zip(pages[2:], markers):
+                self.assertIn("Sheet " + marker, page)
+        outline = self.command("pdftohtml", "-q", "-xml", "-i", "-stdout", second)
+        self.assertIn("2. Beta", outline)
+        self.assertIn("XYZ 1. Gamma", outline)
+        for name, link, other in (("one", "pdfs/first.pdf", "two.pdf"), ("two", "two.pdf", "pdfs/first.pdf")):
+            html = (self.site / f"{name}.html").read_text()
+            expected = f'href="{link}">Read {name}</a> (4 pages)'
+            self.assertIn(expected, html)
+            self.assertIn(expected, (self.site / "index.html").read_text())
+            self.assertNotIn(other, html)
+        self.assertIn("Total: 4", (self.site / "two.html").read_text())
+
+        self.command(CLI, "deploy", "--local", "--branch", "snapshot")
+        self.command("git", "checkout", "-q", "main")
+        carried = self.command(CLI, "build", "--previous", "snapshot", "--since", "HEAD", "--strict")
+        self.assertIn("reused pdfs/first.pdf", carried)
+        self.assertIn("reused two.pdf", carried)
+        # A rebuilt sheet that differs only in its PDF dates keeps the book.
+        before = (self.site / "a.pdf").read_bytes()
+        with patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "86400"}):
+            same = self.command(CLI, "build", "--previous", "", "--since", "HEAD", "--force", "a.tex",
+                                "--strict")
+        self.assertNotEqual((self.site / "a.pdf").read_bytes(), before)
+        self.assertIn("reused pdfs/first.pdf", same)
+
+        incremental = (CLI, "build", "--previous", "", "--since", "HEAD")
+        before = first.stat().st_mtime_ns
+        self.write("b.tex", r"\documentclass{article}\begin{document}Changed\newpage Extra\end{document}")
+        rebuilt = self.command(*incremental, "--force", "b.tex", "--strict")
+        self.assertIn("wrote two.pdf", rebuilt)
+        self.assertIn("reused pdfs/first.pdf", rebuilt)
+        self.assertIn("Total: 5", (self.site / "two.html").read_text())
+        (self.site / "b.pdf").unlink()
+        self.assertIn("missing sheet PDF b.pdf", self.command(*incremental, status=1))
+        self.assertFalse(second.exists())
+        self.assertNotIn("two.pdf", (self.site / "two.html").read_text())
+        self.assertIn("pdfs/first.pdf", (self.site / "index.html").read_text())
+        self.assertEqual(first.stat().st_mtime_ns, before)
+        self.command(*incremental, "--force", "b.tex", "--strict")
+        self.assertIn("Total: 5", (self.site / "two.html").read_text())
+        books.clear()
+        self.write("config.json", json.dumps(config))
+        self.command(*incremental, "--strict")
+        self.assertFalse(first.exists())
+        self.assertNotIn("pdfs/first.pdf", (self.site / "index.html").read_text())
+
     def test_publish_from_complete_snapshot_and_remove_owned_outputs(self):
         book = {"output": "downloads/collected.pdf", "frontLinks": ["Overview"],
                 "linkPrefix": " · ", "linkText": "Read the book"}
@@ -111,11 +213,7 @@ class BookTest(unittest.TestCase):
         for stem, marker in (("z", "Front marker"), ("m", r"First marker\newpage Second marker"),
                              ("a", "Side marker")):
             self.write(f"{stem}.tex", rf"\documentclass{{article}}\begin{{document}}{marker}\end{{document}}" + "\n")
-        self.command("git", "init", "-qb", "main")
-        self.command("git", "config", "user.name", "tex-site tests")
-        self.command("git", "config", "user.email", "test@example.invalid")
-        self.command("git", "config", "commit.gpgsign", "false")
-        self.command("git", "add", ".")
+        self.init_site()
         self.command(CLI, "chapters", "update")
         table = self.site / "chapters.tex"
         self.assertNotIn(r"\chapters@set{z}", table.read_text())

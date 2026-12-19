@@ -675,12 +675,155 @@ test("new client resolves its nested word list and reproduces the workbook feedb
   assert.deepEqual(browser.errors, []);
 });
 
+test("Tutor copies the sheet roster and previews, saves, and undoes an export", {timeout: 30000}, async t => {
+  const options = {};
+  const web = site({sync: false, feedback: false, review: true, options});
+  const browser = await openBrowser(t, web);
+  await browser.init(`Object.defineProperty(navigator, "clipboard", {value: {
+    writeText(text) { window.tutorPrompt = text; return Promise.resolve(); },
+    readText() { throw new Error("Unexpected clipboard read"); },
+  }});`);
+  const oldStatement = JSON.stringify({...snapshot, number: "2"});
+  await seed(browser, {[done(1, 1)]: "1", [solution(1, 1)]: "Existing private draft.",
+    [statement(1, 1)]: oldStatement, [feedbackKey(1)]: JSON.stringify(feedback)});
+  await browser.go(root + "sheet.html", mark(0));
+  assert.equal(await browser.evaluate("document.querySelector('.tutor-toggle')"), null);
+  options.tutor = true;
+  await browser.go(root + "index.html", indexCount);
+  assert.equal(await browser.evaluate("document.querySelector('.tutor-toggle')"), null);
+  await browser.go(root + "sheet.html?private=1#pr:three", ".date .reading-toggle + .tutor-toggle");
+  assert.equal(web.requests.some(([url]) => url.endsWith("/tutor.js")), false);
+
+  await browser.click(".tutor-toggle");
+  await until(() => browser.evaluate("Boolean(document.querySelector('.tutor-panel .feedback-menu'))"),
+    "Tutor menu did not load");
+  await browser.button("Copy tutor prompt");
+  const prompt = await browser.evaluate("window.tutorPrompt");
+  assert.match(prompt, /^You are a Socratic tutor/);
+  assert.ok(prompt.includes("Sheet title: Test sheet\nSheet id: 20261218T120000"));
+  assert.ok(prompt.includes("Page URL: " + root + "sheet.html\nSource URL: " + root + "sheet.txt"));
+  assert.ok(prompt.endsWith("Problems (key, number, status):\nTAG1 1 open\nTAG2 2 solved\npr:three 3 open\nTAG4 4 open"));
+  assert.doesNotMatch(prompt, /Existing private draft|An older review/);
+  assert.equal(web.requests.some(([url]) => url.endsWith("/sheet.txt")), false);
+
+  await browser.button("Paste from tutor");
+  assert.equal(await browser.accessibleName("#tutor-export"), "Paste the tutor's export here");
+  const imported = String.raw`An argument with \(x\) and <img src=invalid>.`;
+  await browser.fill("#tutor-export", [
+    "%% tutor-export 20261218T120000", "%% problem TAG1 1 solved", imported,
+    "%% problem pr:two 2 draft", "Replacement argument.", "%% end 2",
+  ].join("\n"));
+  const selection = () => browser.evaluate("[...document.querySelectorAll('.tutor-row input')].map(box => box.checked)");
+  assert.deepEqual(await selection(), [true, false]);
+  assert.match(await browser.text(".tutor-row:nth-child(2)"), /replaces your saved solution/);
+  await browser.button("Save");
+  assert.equal(await browser.stored(solution(0)), imported);
+  assert.equal(await browser.stored(done(0)), "1");
+  assert.equal(await browser.stored(solution(1, 1)), "Existing private draft.");
+  assert.equal(await browser.stored(done(1, 1)), "1");
+  assert.match((JSON.parse(await browser.stored(statement(0)))).statement, /The statement of problem 1\./);
+  assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(mark(0))}).getAttribute("aria-pressed")`), "true");
+  await browser.button("View solution");
+  assert.match(await browser.text(problem(0) + " .solution-viewer"), /<img src=invalid>/);
+  assert.equal(await browser.evaluate("document.querySelector('.solution-viewer img')"), null);
+  assert.match(await browser.text("#tutor-panel"), /1 solutions saved, 1 problems marked solved\./);
+  await browser.button("Undo");
+  for (const key of [solution(0), done(0), statement(0)]) assert.equal(await browser.stored(key), null);
+
+  // An explicit replacement migrates an older ID.  Undo restores the exact records.
+  await browser.click(".tutor-row:nth-child(2) input");
+  await browser.button("Save");
+  assert.equal(await browser.stored(solution(1)), "Replacement argument.");
+  assert.equal(await browser.stored(solution(1, 1)), null);
+  await browser.button("Undo");
+  assert.equal(await browser.stored(solution(1)), null);
+  assert.equal(await browser.stored(solution(1, 1)), "Existing private draft.");
+  assert.equal(await browser.stored(statement(1, 1)), oldStatement);
+  assert.equal(await browser.stored(done(1, 1)), "1");
+  // Importing every row empties and closes the box.
+  await browser.click(".tutor-row:nth-child(1) input");
+  await browser.click(".tutor-row:nth-child(2) input");
+  await browser.button("Save");
+  assert.equal(await browser.evaluate("document.querySelector('#tutor-export').value"), "");
+  assert.equal(await browser.evaluate("document.querySelector('.tutor-import').hidden"), true);
+  assert.equal(await browser.evaluate("document.querySelectorAll('.tutor-row').length"), 0);
+  await browser.button("Undo");
+  assert.deepEqual(browser.errors, []);
+});
+
+test("Tutor still offers the configured prompt when storage is denied", {timeout: 30000}, async t => {
+  const browser = await openBrowser(t, site({sync: false, feedback: false,
+    options: {tutor: {instruction: "Use this custom instruction."}}}));
+  await browser.init(`Object.defineProperty(window, "localStorage", {
+    get() { throw new DOMException("Denied", "SecurityError"); },
+  });
+  Object.defineProperty(navigator, "clipboard", {value: undefined});
+  document.execCommand = () => false;
+  navigator.share = ({text}) => { window.sharedPrompt = text; };`);
+  await browser.go(root + "sheet.html", ".tutor-toggle");
+  await browser.click(".tutor-toggle");
+  await until(() => browser.evaluate("Boolean(document.querySelector('.tutor-panel .feedback-menu'))"),
+    "Tutor menu did not load");
+  await browser.button("Copy tutor prompt");
+  await until(() => browser.evaluate("!document.querySelector('.tutor-prompt').hidden"), "No prompt fallback");
+  const prompt = await browser.evaluate("document.querySelector('.tutor-prompt').value");
+  assert.match(prompt, /^Use this custom instruction\./);
+  assert.doesNotMatch(prompt, /[1234] solved/);
+  assert.match(await browser.text(".tutor-notice"), /Browser storage is unavailable/);
+  assert.equal(await browser.evaluate("[...document.querySelectorAll('.tutor-panel button')].find(button => button.textContent === 'Paste from tutor').disabled"), true);
+  await browser.button("Share tutor prompt…");
+  assert.equal(await browser.evaluate("window.sharedPrompt"), prompt);
+  assert.deepEqual(browser.errors, []);
+});
+
+test("Tutor protects unsaved edits and reports a partial save", {timeout: 30000}, async t => {
+  const browser = await openBrowser(t, site({sync: false, feedback: false, options: {tutor: true}}));
+  await seed(browser, {[requireKey]: "1"});
+  await browser.go(root + "sheet.html", ".tutor-toggle");
+  await browser.evaluate(`{
+    const setItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if ([${JSON.stringify(solution(0))}, ${JSON.stringify(done(2))}].includes(key)) {
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      return setItem.call(this, key, value);
+    };
+  }`);
+  await browser.click(mark(0));
+  await browser.fill(textarea(0), "Unsaved editor text.");
+  await browser.click(".tutor-toggle");
+  await until(() => browser.evaluate("Boolean(document.querySelector('.tutor-panel .feedback-menu'))"),
+    "Tutor menu did not load");
+  await browser.button("Paste from tutor");
+  const input = [
+    "%% tutor-export 20261218T120000", "%% problem TAG1 1 solved", "Tutor's first solution.",
+    "%% problem TAG2 2 solved",
+    "%% problem pr:three 3 solved", "Tutor's third solution.", "%% end 3",
+  ].join("\n");
+  await browser.fill("#tutor-export", input);
+  assert.match(await browser.text(".tutor-row:nth-child(2)"), /Write a solution before marking this problem solved/);
+  await browser.button("Save");
+  assert.match(await browser.text(".tutor-row:nth-child(1)"), /open solution editor/);
+  assert.equal(await browser.evaluate("document.getElementById('tutor-export').value"), input);
+  assert.equal(await browser.stored(solution(0)), null);
+  assert.equal(await browser.stored(done(1)), null);
+  assert.equal(await browser.stored(solution(2)), "Tutor's third solution.");
+  assert.equal(await browser.stored(done(2)), null);
+  assert.match(await browser.text("#tutor-panel"), /1 solutions saved, 0 problems marked solved.*Could not finish saving/);
+  await browser.button("Undo");
+  assert.equal(await browser.stored(solution(2)), null);
+  assert.equal(await browser.evaluate(`document.querySelector(${JSON.stringify(textarea(0))}).value`), "Unsaved editor text.");
+  assert.deepEqual(browser.errors, []);
+});
+
 test("the default client uses only local state and restores a deliberate reading choice", {timeout: 30000}, async t => {
   const local = "another-site:";
   const web = site({sync: false, feedback: false, id: "another-site"});
   const browser = await openBrowser(t, web);
   await browser.go(root + "sheet.html", mark(0));
-  assert.deepEqual(await capture(browser), {[local + "last-visit"]: JSON.stringify({path: sheetPath})});
+  const visit = JSON.parse(await browser.stored(local + "last-visit"));
+  assert.ok(Number.isSafeInteger(visit.time));
+  assert.deepEqual(await capture(browser), {[local + "last-visit"]: JSON.stringify({path: sheetPath, time: visit.time})});
   assert.equal(await browser.evaluate("document.querySelector('.shared-solutions, .solution-sharing')"), null);
   await browser.clickTrusted(".problem-hint-link");
   await until(() => browser.text(".problem-hint-body"), "Hint did not open");
@@ -819,20 +962,25 @@ test("the Overview exclusions preserve whole-page navigation and last visits", {
   const web = site({sync: false, feedback: false, overview: true});
   const browser = await openBrowser(t, web);
   const visit = i => ({path: sheetPath, id: `pr:${names[i]}`, label: `Problem ${i + 1}`});
+  async function checkVisit(i, version) {
+    const {time, ...record} = JSON.parse(await browser.stored(lastVisitKey));
+    assert.deepEqual(record, visit(i));
+    assert.equal(Number.isSafeInteger(time), version === "new");
+  }
   for (const version of ["old", "new"]) {
     web.use(version);
     await seed(browser, seeded);
     await browser.go(root + "sheet.html#pr:one", mark(0));
     assert.equal(await browser.evaluate("document.querySelector('.reading-toggle, .problem-hint-link')"), null);
-    assert.deepEqual(JSON.parse(await browser.stored(lastVisitKey)), visit(0));
+    await checkVisit(0, version);
     await browser.evaluate(`{
       localStorage.removeItem(${JSON.stringify(lastVisitKey)});
       window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted: true}));
     }`);
-    assert.deepEqual(JSON.parse(await browser.stored(lastVisitKey)), visit(0));
+    await checkVisit(0, version);
     await browser.evaluate('location.hash = "#pr:three"');
     await until(async () => JSON.parse(await browser.stored(lastVisitKey))?.id === visit(2).id, "Hash visit was not saved");
-    assert.deepEqual(JSON.parse(await browser.stored(lastVisitKey)), visit(2));
+    await checkVisit(2, version);
     assert.equal(await browser.stored(cardKey), seeded[cardKey]);
   }
   assert.deepEqual(browser.errors, []);
@@ -929,12 +1077,13 @@ test("changes refresh another open editor and a full store keeps the saved value
 });
 
 test("reading cards remain available when storage access is denied", {timeout: 30000}, async t => {
-  const browser = await openBrowser(t, site({sync: false, feedback: false}));
+  const browser = await openBrowser(t, site({sync: false, feedback: false, options: {importFrom: ["old"]}}));
   await browser.init(`Object.defineProperty(window, "localStorage", {
     get() { throw new DOMException("Denied", "SecurityError"); },
   });`);
   await browser.go(root + "sheet.html", ".reading-toggle");
   assert.equal(await browser.evaluate("document.querySelector('.progress-toggle')"), null);
+  assert.equal(await browser.text('[role="alert"]'), undefined);
   await browser.clickTrusted(".reading-toggle");
   assert.equal(await browser.evaluate("document.body.hasAttribute('data-reading-cards')"), true);
   assert.deepEqual(browser.errors, []);
@@ -987,9 +1136,11 @@ test("the Shared solutions button stays in the solution row on the full page and
     const panel = document.getElementById(toggle.getAttribute("aria-controls"));
     const box = toggle.getBoundingClientRect();
     return {
+      // A hidden button has a zero box at the viewport origin, which
+      // overlaps the toggle whenever the toggle straddles the viewport top.
       links: [...area.querySelectorAll("button.solution-link")].filter(button => {
         const rect = button.getBoundingClientRect();
-        return rect.bottom > box.top && rect.top < box.bottom;
+        return button.checkVisibility() && rect.bottom > box.top && rect.top < box.bottom;
       }).map(button => button.textContent),
       expanded: toggle.getAttribute("aria-expanded"),
       below: !panel.hidden && panel.getBoundingClientRect().top >= box.bottom,
@@ -1009,9 +1160,17 @@ test("the Shared solutions button stays in the solution row on the full page and
   assert.ok(await browser.evaluate('!!document.querySelector(".reading-card:not([inert]) .shared-solutions iframe")'));
   assert.deepEqual(await row(), {links, expanded: "true", below: true});
   await browser.click(edit(0));
-  assert.deepEqual(await row(), {
-    links: ["Hint", "Done", "Shared solutions", "Feedback"], expanded: "true", below: true,
-  });
+  const editing = {links: ["Hint", "Done", "Shared solutions", "Feedback"], expanded: "true", below: true};
+  assert.deepEqual(await row(), editing);
+  // Focusing the editor can leave the toggle across the top of the viewport.
+  assert.ok(await browser.evaluate(`{
+    document.body.style.paddingBottom = "200vh";
+    const toggle = document.querySelector('.problem-solution [aria-controls^="shared-solutions-"]');
+    window.scrollBy(0, toggle.getBoundingClientRect().top + 5);
+    const box = toggle.getBoundingClientRect();
+    box.top < 0 && box.bottom > 0;
+  }`));
+  assert.deepEqual(await row(), editing);
   assert.deepEqual(browser.errors, []);
 });
 
@@ -1204,6 +1363,8 @@ test("GitHub copy converts math and sheet references outside code and uses the l
   await browser.go(root + "sheet.html", thread(0));
   await browser.evaluate(`{
     const other = document.getElementById("pr:three");
+    document.getElementById("pr:two").querySelector("strong").textContent = "PROBLEM 3.1";
+    document.querySelector("#lemma strong").textContent = "Lemma TEN S1.2.1";
     other.dataset.texKind = "problem";
     other.dataset.texNumber = "3a";
     other.querySelector("p").insertAdjacentHTML("beforeend", '<span id="pr:also" data-label="pr:also"></span>');
@@ -1229,7 +1390,7 @@ test("GitHub copy converts math and sheet references outside code and uses the l
     "$a_1$ and $b_2$ with $c_3$ and $$d_4$$.",
     "Display ", "$$", "e = f", "$$", " follows.",
     "$$", "g = h", "$$",
-    "See 2, 3a, 2.3, 5, 99, 1.2, `gone` and `missing`.", ...body.slice(-4),
+    "See 3.1, 3a, 2.3, TEN S1.2.1, 99, 1.2, `gone` and `missing`.", ...body.slice(-4),
     "", "Shared under CC BY 4.0.",
   ].join("\n"));
   assert.equal(JSON.parse(await browser.stored(keyFor("shared", ids[0][0]))).date, "2026-12-14");
@@ -1352,4 +1513,171 @@ test("a nonresponsive thread shows a notice until giscus responds", async t => {
   }))`);
   assert.equal(await browser.text(notice), undefined);
   assert.deepEqual(browser.errors, []);
+});
+
+test("a direct visit imports before sync and preserves the moved problem's sign-in return", async t => {
+  const options = {importFrom: ["old"], shared: {...shared, termPrefix: "old"}};
+  const web = site({feedback: false, options, comments: {...shared, transport: "iframe"}});
+  const browser = await openBrowser(t, web);
+  await seed(browser, {"old:solution:TAG1": "Original", "old:sync-timestamp:old:solution:TAG1": "12"});
+  await browser.go(root + "sheet.html?giscus=token&tex-site-solution=pr:one", thread(0) + " iframe");
+  assert.equal(await browser.stored(solution(0)), "Original");
+  const frame = new URL(await frameSrc(browser, 0));
+  assert.equal(frame.searchParams.get("term"), "old/tag/TAG1");
+  assert.equal(frame.searchParams.get("session"), "token");
+  assert.equal(await browser.stored(stamp(solution(0))), "12");
+  await browser.go(root + "index.html", syncPanel);
+  await browser.click("[data-sync-create]");
+  const code = await until(() => browser.stored(codeKey), "No sync code");
+  const second = await openBrowser(t, web);
+  await seed(second, {[codeKey]: code, "old:done:TAG2": "1", "old:sync-timestamp:old:done:TAG2": "20",
+    "old:sync-backup:replaced": "{", "old:statement:TAG2": "oops", "old:sync-timestamp:old:done:TAG1": "-2"});
+  await second.go(root + "index.html", syncPanel);
+  await until(() => second.stored(syncedKey), "First sync failed");
+  assert.equal(await second.stored(solution(0)), "Original");
+  assert.equal(await second.stored(done(1)), "1");
+  assert.equal(await second.stored(statement(1)), null);
+  assert.equal(await second.text('[role="alert"]'), undefined);
+  assert.match(await second.text("[data-remove-source]"), /old/);
+  assert.match(await second.text(".progress-panel"), /Skipped 3 invalid records from old/);
+  const writes = (await writeCalls(second)).map(([, key]) => key);
+  const completed = writes.indexOf(namespace + "imported:v1:old");
+  assert.ok(completed >= 0 && completed < writes.indexOf(attemptKey));
+  await browser.go(root + "index.html", syncPanel);
+  await until(() => browser.stored(done(1)), "Imported mark did not sync back");
+  assert.deepEqual([...browser.errors, ...second.errors], []);
+});
+
+test("an interrupted site import leaves the old keys and retries before starting sync", async t => {
+  const web = site({feedback: false, options: {importFrom: ["old"]}});
+  const browser = await openBrowser(t, web);
+  await seed(browser, {"old:solution:TAG1": "Original", "old:sync-timestamp:old:solution:TAG1": "12",
+    [solution(0)]: "Draft", [stamp(solution(0))]: "10"});
+  await browser.init(`{
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === ${JSON.stringify(backupKey)} && !sessionStorage.retry) {
+        sessionStorage.retry = "yes";
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      return original.call(this, key, value);
+    };
+  }`);
+  await browser.go(root + "index.html", '[role="alert"]');
+  assert.equal(await browser.stored("old:solution:TAG1"), "Original");
+  assert.equal(await browser.stored(solution(0)), "Draft");
+  assert.doesNotMatch(await browser.text('[role="alert"]'), /Sync is paused/);
+  assert.equal(await browser.evaluate("document.querySelector('[data-remove-source]')"), null);
+  assert.equal(await browser.stored(namespace + "imported:v1:old"), null);
+  assert.equal(await browser.evaluate('document.querySelector(".progress-sync").hidden'), true);
+  await browser.go(root + "index.html", syncPanel);
+  assert.equal(await browser.stored(solution(0)), "Original");
+  assert.equal(JSON.parse(await browser.stored(backupKey))[0].value, "Draft");
+  assert.ok(JSON.parse(await browser.stored(namespace + "imported:v1:old")).fingerprint);
+});
+
+test("placed Continue uses the latest active edit in the linked set or the full catalogue", async t => {
+  for (const scope of ["links", "all"]) {
+    const web = site({sync: false, feedback: false, options: {indexPanel: scope === "all"}});
+    const route = web.route;
+    web.route = async request => {
+      const response = await route(request);
+      if (request.url !== root + "index.html") return response;
+      const listing = [["second", "L2 bounds, revisited", [["other"]], [["pr:new", "Problem TEN 3.2.1"]]]];
+      const body = (await response.text()).replace('<div id="content">',
+        `<div id="content"><p data-exercises-continue="${scope}" hidden></p>` +
+        (scope === "all" ? `<script type="application/json" id="tex-site-exercise-sheets">${JSON.stringify(listing)}</script>` : ""));
+      return new Response(body, {headers: response.headers});
+    };
+    const browser = await openBrowser(t, web);
+    await seed(browser, {
+      [solution(1, 1)]: "Answer", [stamp(solution(1, 1))]: "25",
+      [done(0)]: "1", [stamp(done(0))]: "10", [stamp(solution(2))]: "90",
+      [keyFor("solution", "other")]: "Newer", [stamp(keyFor("solution", "other"))]: "50",
+    });
+    await browser.go(root + "index.html", ".reading-continue a");
+    const link = await browser.evaluate('document.querySelector(".reading-continue a").href');
+    if (scope === "links") {
+      assert.equal(link, root + "sheet.html#pr%3Atwo");
+      assert.equal(await browser.text(indexCount), "1/4");
+      assert.equal(await browser.evaluate('document.querySelector(".progress-panel")'), null);
+    } else {
+      assert.equal(link, root + "second.html#pr%3Anew");
+      assert.equal(await browser.text(".reading-continue a"), "Problem TEN 3.2.1");
+      assert.match(await browser.text(".progress-orphans summary"), /^1 solution /);
+      await browser.click("[data-export-solutions]");
+      const {contents} = await browser.evaluate("downloads.at(-1)");
+      assert.match(contents, /L2 bounds, revisited, Problem TEN 3.2.1/);
+      await seed(browser, {
+        [lastVisitKey]: JSON.stringify({path: new URL("second.html", root).pathname,
+          id: "pr:new", label: "Problem TEN 3.2.1", time: 60}),
+      });
+      await browser.go(root + "index.html", ".reading-continue a");
+      assert.equal(await browser.text(".reading-continue a"), "L2 bounds, revisited, Problem TEN 3.2.1");
+    }
+    if (scope === "links") {
+      await browser.go(root + "sheet.html#pr:three", mark(2));
+      await browser.go(root + "index.html", ".reading-continue a");
+      assert.equal(await browser.evaluate('document.querySelector(".reading-continue a").hash'), "#pr%3Athree");
+    }
+    assert.deepEqual(browser.errors, []);
+  }
+});
+
+test("only a confirmed, up-to-date source copy is removed, including its private settings", async t => {
+  const web = site({sync: false, feedback: false, options: {importFrom: ["old", "empty"]}});
+  const browser = await openBrowser(t, web);
+  const source = {
+    "old:solution:TAG1": "Original", "old:sync-timestamp:old:solution:TAG1": "10",
+    "old:ai-settings:key:test": "secret", "old:ai-settings:provider": "private",
+    "old:sync-code": "unrelated", "old:reference-page:test": "cache",
+  };
+  await seed(browser, {...source, "older:solution:TAG1": "Keep", [namespace + "ai-settings:key:test"]: "Current"});
+  await browser.evaluate('sessionStorage.setItem("old:ai-settings:key:test", "session secret")');
+  const remove = '[data-remove-source="old"]';
+  await browser.go(root + "index.html", remove);
+  await browser.click(".progress-panel summary");
+  assert.equal(await browser.evaluate(`document.querySelector('[data-remove-source="empty"]').checkVisibility()`), false);
+  assert.equal(await browser.stored(namespace + "ai-settings:provider"), null);
+  assert.equal(await browser.stored(codeKey), null);
+  assert.equal(await browser.stored(namespace + "reference-page:test"), null);
+  await browser.evaluate("window.confirm = text => { window.promptText = text; return false; }");
+  await browser.click(remove);
+  assert.match(await browser.evaluate("promptText"), /old.*API keys/);
+  for (const [key, value] of Object.entries(source)) assert.equal(await browser.stored(key), value);
+  await browser.evaluate(`window.confirm = () => {
+    localStorage.setItem("old:solution:TAG1", "Late edit");
+    localStorage.setItem("old:sync-timestamp:old:solution:TAG1", "11");
+    return true;
+  }`);
+  await browser.click(remove);
+  assert.equal(await browser.stored("old:solution:TAG1"), "Late edit");
+  assert.match(await browser.text(progressPanel), /Reload to import/);
+  await browser.go(root + "index.html", remove);
+  assert.equal(await browser.stored(solution(0)), "Late edit");
+  await browser.evaluate("window.confirm = () => true");
+  await browser.click(remove);
+  const after = await capture(browser);
+  assert.equal(await browser.evaluate('sessionStorage.getItem("old:ai-settings:key:test")'), null);
+  assert.ok(!Object.keys(after).some(key => key.startsWith("old:")));
+  assert.equal(after[solution(0)], "Late edit");
+  assert.equal(after["older:solution:TAG1"], "Keep");
+  assert.equal(after[namespace + "ai-settings:key:test"], "Current");
+  assert.equal(await browser.evaluate(`document.querySelector('${remove}').parentNode.hidden`), true);
+  assert.deepEqual(browser.errors, []);
+});
+
+test("two tabs importing without a panel serialize the merge and retain one displaced draft", async t => {
+  const web = site({sync: false, feedback: false, options: {importFrom: ["old"], indexPanel: false}});
+  const browser = await openBrowser(t, web);
+  await seed(browser, {"old:solution:TAG1": "Late", "old:sync-timestamp:old:solution:TAG1": "11",
+    [solution(0)]: "Draft", [stamp(solution(0))]: "10"});
+  const other = await browser.newTab();
+  await other.init(instrument);
+  await Promise.all([browser.go(root + "sheet.html", mark(0)), other.go(root + "index.html", indexCount)]);
+  const writes = [...await writeCalls(browser), ...await writeCalls(other)];
+  assert.equal(writes.filter(([, key]) => key === namespace + "imported:v1:old").length, 1);
+  assert.equal(await other.stored(solution(0)), "Late");
+  assert.deepEqual(JSON.parse(await browser.stored(backupKey)).map(row => row.value), ["Draft"]);
+  assert.deepEqual([...browser.errors, ...other.errors], []);
 });

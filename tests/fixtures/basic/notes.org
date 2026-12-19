@@ -4,3 +4,7 @@
 * Products
 
 See [[file:a.html#thm:successors][the theorem on consecutive integers]].
+
+#+HTML: <p data-exercises-continue="links" hidden></p>
+
+- [[file:exercises.html][Parity exercises]]

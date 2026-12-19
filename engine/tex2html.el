@@ -139,9 +139,49 @@ Return nil and leave point unchanged if there is no balanced group."
       (delete-char 1))
     (buffer-string)))
 
+(defvar tex2html--label-area nil
+  "Area code of the note whose labels are being read, or nil.
+A chapter table with area labels writes numbers such as \"7.1\" in a
+note of area ERH as \\csname chapters@@number\\endcsname {ERH} {7}.1 in
+the aux file, or as \\chapters@@number {ERH}{7}.1 in tex-site 1.12.0.
+`tex2html-label-number-hash-table' prints them as LaTeX does in a note
+of this area: \"7.1\" in area ERH and \"ERH 7.1\" elsewhere.  A
+chapter number, with no \".\" after it, keeps its code.")
+
+(defconst tex2html--area-number-regexp
+  (concat "\\(?:\\\\protect[ \t]*\\)?"
+          "\\(?:\\\\chapters@@number"
+          "\\|\\\\csname[ \t]*chapters@@number\\\\endcsname\\)"
+          "[ \t]*{\\([A-Z]+\\)}[ \t]*{\\([^{}]*\\)}\\(\\.\\)?")
+  "Match an area number written by the chapter table.")
+
+(defun tex2html--area-number (text &optional area)
+  "Print the area numbers in aux TEXT as LaTeX does in a note of AREA."
+  (let ((case-fold-search nil))
+    (replace-regexp-in-string
+     tex2html--area-number-regexp
+     (lambda (match)
+       (let ((code (match-string 1 match))
+             (digits (match-string 2 match))
+             (dot (match-string 3 match)))
+         (if (and dot (equal code area))
+             (concat digits dot)
+           (concat code " " digits dot))))
+     text t t)))
+
+(defun tex2html--aux-area (aux-file)
+  "Return the area code that AUX-FILE records for its note, or nil."
+  (when (file-readable-p aux-file)
+    (with-temp-buffer
+      (insert-file-contents aux-file)
+      (let ((case-fold-search nil))
+        (when (re-search-forward "\\\\chapters@@inarea{\\([A-Z]+\\)}" nil t)
+          (match-string 1))))))
+
 (defun tex2html-label-number-hash-table (aux-file)
   "Return a hash table mapping labels in AUX-FILE to their LaTeX numbers.
-Return an empty table if the file is unreadable."
+Print area numbers for a note in `tex2html--label-area'.  Return an
+empty table if the file is unreadable."
   (let ((hash (make-hash-table :test 'equal)))
     (when (file-readable-p aux-file)
       (with-temp-buffer
@@ -156,7 +196,9 @@ Return an empty table if the file is unreadable."
                                 (insert data)
                                 (goto-char (point-min))
                                 (tex2html--read-tex-group))))
-            (puthash label (tex2html--unwrap-tex-group number) hash)))))
+            (puthash label (tex2html--area-number (tex2html--unwrap-tex-group number)
+                                                 tex2html--label-area)
+                     hash)))))
     hash))
 
 (defun tex2html--label-number (labels label)
@@ -612,10 +654,11 @@ alone or in fragments converted without the preamble."
                                           (plist-get document :labels) original))
                         (setq href (concat (plist-get document :html) "#" original))
                         (cl-return)))))
-      (let ((text (xml-escape-string (or number "??"))))
+      ;; Escaping may run regexp functions, which would clobber the match.
+      (let ((text (save-match-data (xml-escape-string (or number "??")))))
         (replace-match (if eqref (concat "(" text ")") text) t t nil 4))
       (when href
-        (replace-match (xml-escape-string href) t t nil 1))))
+        (replace-match (save-match-data (xml-escape-string href)) t t nil 1))))
   (goto-char (point-min))
   (let ((stems (mapcar (lambda (doc)
                          (file-name-sans-extension (plist-get doc :aux)))
@@ -625,6 +668,38 @@ alone or in fragments converted without the preamble."
                                         "\\)\\.pdf\"") nil t)
         (replace-match "href=\"\\1.html\"" t)))))
 
+(defun tex2html--restore-heading-ids (labels tex-file)
+  "Move LaTeX LABELS from layout wrappers back to their first heading.
+Pandoc can promote a heading's ID to the enclosing environment.  Only
+consider wrappers with just a class and ID, excluding statement
+environments in TEX-FILE.  Leave Pandoc's generated IDs alone."
+  (goto-char (point-min))
+  (let ((id-regexp (tex2html--html-attribute-regexp "id"))
+        statements)
+    (while (re-search-forward
+            (rx (group "<" (or "div" "section")
+                       (= 2 (+ space) (or "id" "class") (* space) "=" (* space)
+                          (or (seq "\"" (* (not "\"")) "\"") (seq "'" (* (not "'")) "'")))
+                       (* space) ">")
+                (* space) (group "<h" (in "1-6") word-boundary (* (not ">")) ">"))
+            nil t)
+      (let ((start (match-beginning 1))
+            (wrapper (match-string 1))
+            (heading (match-string 2)))
+        (unless statements
+          (setq statements (cons "proof" (tex2html--theorem-environments tex-file))))
+        (when-let* ((class (tex2html-html-attribute "class" wrapper))
+                    (classes (split-string class))
+                    ((not (seq-intersection classes statements)))
+                    ((not (tex2html-html-attribute "id" heading)))
+                    (id (tex2html-html-attribute "id" wrapper))
+                    ((gethash (xml-substitute-special id) labels)))
+          ;; Move the attribute verbatim, including quoting and HTML entities.
+          (string-match id-regexp wrapper)
+          (delete-region (+ start (match-beginning 0)) (+ start (match-end 0)))
+          (backward-char)
+          (insert (match-string 0 wrapper)))))))
+
 (defun tex2html--number-sections (labels)
   "Number section headings with LABELS and copy their text into the TOC."
   (let ((headings (make-hash-table :test 'equal)))
@@ -633,7 +708,8 @@ alone or in fragments converted without the preamble."
       (let* ((tag (buffer-substring-no-properties (match-beginning 0) (match-beginning 1)))
              (id (tex2html-html-attribute "id" tag)))
         (when id
-          (let* ((number (tex2html--label-number labels (xml-substitute-special id)))
+          (let* ((label (save-match-data (xml-substitute-special id)))
+                 (number (tex2html--label-number labels label))
                  (heading (concat (when number (concat "§" (xml-escape-string number) ". "))
                                   (match-string 1))))
             (when number
@@ -804,20 +880,22 @@ TEX-FILE defaults to the sibling of AUXFILE.  EXTERNAL-AUXFILES can
 override the source's external documents for callers without xr prefixes."
   (setq auxfile (or auxfile (concat (file-name-sans-extension (buffer-file-name)) ".aux"))
         tex-file (or tex-file (concat (file-name-sans-extension auxfile) ".tex")))
-  (let ((labels (tex2html-label-number-hash-table auxfile))
-        (documents (tex2html--external-label-tables
-                    (if external-auxfiles
-                        (mapcar #'tex2html--external-document-from-auxfile external-auxfiles)
-                      (when (file-readable-p tex-file)
-                        (with-temp-buffer
-                          (insert-file-contents tex-file)
-                          (tex2html-collect-external-documents-in-tex-buffer)))))))
+  (let* ((tex2html--label-area (tex2html--aux-area auxfile))
+         (labels (tex2html-label-number-hash-table auxfile))
+         (documents (tex2html--external-label-tables
+                     (if external-auxfiles
+                         (mapcar #'tex2html--external-document-from-auxfile external-auxfiles)
+                       (when (file-readable-p tex-file)
+                         (with-temp-buffer
+                           (insert-file-contents tex-file)
+                           (tex2html-collect-external-documents-in-tex-buffer)))))))
     (tex2html-add-mathjax-macros tex-file)
     (tex2html--fix-bibliography tex-file)
     (tex2html--label-displays labels)
     (tex2html--fix-references labels documents)
     (tex2html--fix-math)
     (tex2html--fix-item-labels)
+    (tex2html--restore-heading-ids labels tex-file)
     (tex2html--number-sections labels)
     (tex2html-postprocess-make-proof-links-toggleable)
     (tex2html--number-statements labels tex-file)
@@ -1013,16 +1091,32 @@ If the current buffer has no </head>, do nothing."
       (insert-file-contents file)
       (json-parse-buffer :null-object nil :false-object :json-false))))
 
+(defun tex2html--matches-document-p (patterns source)
+  "Whether any case-sensitive glob in PATTERNS matches SOURCE."
+  (let ((case-fold-search nil))
+    (seq-some (lambda (pattern)
+                (string-match-p (wildcard-to-regexp pattern) source))
+              patterns)))
+
 (defun tex2html--module-active-p (manifest options source)
   "Whether MANIFEST and its OPTIONS enable the module for SOURCE."
-  (let ((documents (gethash "documents" options 'absent))
-        (case-fold-search nil))
+  (let ((documents (gethash "documents" options 'absent)))
     (if (eq documents 'absent)
         (not (eq (gethash "requiresDocuments" manifest) t))
       (and (vectorp documents)
-           (seq-some (lambda (pattern)
-                       (string-match-p (wildcard-to-regexp pattern) source))
-                     documents)))))
+           (tex2html--matches-document-p documents source)))))
+
+(defun tex2html--discussion-options (options source)
+  "Resolve the first matching discussion override in OPTIONS for SOURCE."
+  (when-let* ((overrides (and options (gethash "overrides" options))))
+    (remhash "overrides" options)
+    (when-let* (source
+                (override (seq-find (lambda (item)
+                                      (tex2html--matches-document-p (gethash "documents" item) source))
+                                    overrides)))
+      (dolist (key '("repo" "repoId" "category" "categoryId" "termPrefix" "pageTerm"))
+        (when-let* ((value (gethash key override)))
+          (puthash key value options))))))
 
 (defun tex2html--module-manifests (config source)
   "Return manifests for SOURCE and record their active options from CONFIG.
@@ -1039,6 +1133,9 @@ If SOURCE is nil, select modules that opt into the index."
                          (and (not (eq (gethash "indexOnly" manifest) t))
                               (tex2html--module-active-p manifest options source))
                        (eq (gethash "index" manifest) t)))
+            (pcase name
+              ("comments" (tex2html--discussion-options options source))
+              ("exercises" (tex2html--discussion-options (gethash "shared" options) source)))
             (puthash name options tex2html-active-modules)
             (push (cons name manifest) manifests)))))
     (nreverse manifests)))
@@ -1147,8 +1244,27 @@ OUT-DIR and OUT-FILENAME override the default HTML file location."
         (error "Conversion failed (%s), see *tex2html output*" status)))
     output))
 
-(defun tex2html-convert-org-file (&optional filename out-dir out-filename)
-  "Export an Org note FILENAME to HTML and apply site postprocessing."
+(defun tex2html--org-progress (source)
+  "Annotate links on an Org progress page selected by SOURCE basename."
+  (let* ((config (tex2html--read-json-object tex2html-config-file))
+         (modules (and config (gethash "modules" config)))
+         (options (and modules (gethash "exercises" modules))))
+    (when (and options (tex2html--matches-document-p (gethash "progressPages" options) source))
+      (let* ((tex2html-source-file source)
+             (tex2html-active-modules (make-hash-table :test 'equal))
+             (manifests (list (cons "exercises" (tex2html--read-json-object
+                                                 (expand-file-name "exercises/module.json"
+                                                                   tex2html-modules-directory))))))
+        (puthash "indexPanel" :json-false options)
+        (remhash "shared" options)
+        (puthash "exercises" options tex2html-active-modules)
+        (tex2html--load-module-hooks manifests)
+        (tex2html-exercises-index-annotate)
+        (tex2html--inject-module-assets config manifests)))))
+
+(defun tex2html-convert-org-file (&optional filename out-dir out-filename macro-file)
+  "Export an Org note FILENAME to HTML and apply site postprocessing.
+Prepend MACRO-FILE to Org's temporary export copy when supplied."
   (interactive)
   (unless filename
     (setq filename (or (buffer-file-name (buffer-base-buffer))
@@ -1166,12 +1282,19 @@ OUT-DIR and OUT-FILENAME override the default HTML file location."
          (default-directory (file-name-directory source))
          (org-html-validation-link nil))
     (with-current-buffer (find-file-noselect source)
-      (org-export-to-file 'html output-file nil nil nil nil nil))
+      (let ((org-export-before-processing-hook org-export-before-processing-hook))
+        (when macro-file
+          (push (lambda (_backend)
+                  (goto-char (point-min))
+                  (insert-file-contents macro-file))
+                org-export-before-processing-hook))
+        (org-export-to-file 'html output-file nil nil nil nil nil)))
     (with-temp-buffer
       (insert-file-contents output-file)
       (tex2html-add-style-to-html-head)
       (tex2html-add-comment-script)
       (tex2html-add-org-links source)
+      (tex2html--org-progress (file-name-nondirectory source))
       (write-region nil nil output-file nil 'silent))))
 
 (defun tex2html-process-directory (&optional directory)
@@ -1317,18 +1440,25 @@ Math ($...$) is left intact for MathJax to render client-side."
             (push (match-string 1) labels)))))
     labels))
 
+(defvar tex2html--document-labels nil
+  "Hash table from TeX file to its labels, while a link check runs.")
+
 (defun tex2html--labels-for-document (tex-file)
   "Return a hash table of labels known for TEX-FILE.
 Labels are read from both source and the corresponding aux file when
-available."
-  (let ((labels (make-hash-table :test 'equal))
-        (aux-file (concat (file-name-sans-extension tex-file) ".aux")))
-    (dolist (label (tex2html--source-labels tex-file))
-      (puthash label t labels))
-    (when (file-exists-p aux-file)
-      (dolist (label (tex2html--hash-keys (tex2html-label-number-hash-table aux-file)))
-        (puthash label t labels)))
-    labels))
+available.  During a link check, the table is shared: do not modify it."
+  (or (and tex2html--document-labels
+           (gethash tex-file tex2html--document-labels))
+      (let ((labels (make-hash-table :test 'equal))
+            (aux-file (concat (file-name-sans-extension tex-file) ".aux")))
+        (dolist (label (tex2html--source-labels tex-file))
+          (puthash label t labels))
+        (when (file-exists-p aux-file)
+          (dolist (label (tex2html--hash-keys (tex2html-label-number-hash-table aux-file)))
+            (puthash label t labels)))
+        (when tex2html--document-labels
+          (puthash tex-file labels tex2html--document-labels))
+        labels)))
 
 (defun tex2html--external-documents-in-file (tex-file)
   "Return external-document plists declared in TEX-FILE."
@@ -1361,9 +1491,12 @@ Each plist contains `:file', `:line', `:command', and `:label'."
 (defun tex2html-link-check-issues (&optional directory)
   "Return a list of TeX cross-reference issues in DIRECTORY."
   (let ((default-directory (or directory default-directory))
+        ;; Each note's labels are read once, however many notes import it.
+        (tex2html--document-labels (make-hash-table :test 'equal))
         issues)
     (dolist (tex-file (tex2html-buildable-tex-files default-directory))
-      (let* ((available-labels (tex2html--labels-for-document tex-file))
+      (let* ((available-labels (copy-hash-table
+                                (tex2html--labels-for-document tex-file)))
              (aux-file (concat (file-name-sans-extension tex-file) ".aux")))
         (unless (file-exists-p aux-file)
           (push (format "%s: missing own aux file %s" tex-file aux-file)

@@ -34,7 +34,7 @@ runs only during TeX conversion.
 | --- | --- |
 | `(tex2html-html-attribute NAME TAG)` | Read a single- or double-quoted attribute from an HTML opening tag string.  Return its escaped string value or `nil` for a missing attribute.  Preserves match data. |
 | `(tex2html-insert-head &rest MARKUP)` | Insert markup strings just before `</head>` in order, preserving point.  A buffer without a closing head tag is left alone. |
-| `(tex2html-label-number-hash-table AUX-FILE)` | Read LaTeX labels and their printed numbers as string-to-string entries in an `equal` hash table.  A missing or unreadable aux file yields an empty table. |
+| `(tex2html-label-number-hash-table AUX-FILE)` | Read LaTeX labels and their printed numbers as string-to-string entries in an `equal` hash table.  During file postprocessing, [area numbers](modules.md#area-labels) read as they print in the current note.  A missing or unreadable aux file yields an empty table. |
 | `(tex2html-config-get KEYS &optional DEFAULT DIRECTORY)` | Look up a list of string keys in `config.json` in `DIRECTORY` or the current directory.  Return `DEFAULT` for a missing or nil value.  JSON objects and arrays are returned as alists and lists. |
 | `tex2html-source-file` | The TeX source basename, including `.tex`, bound during file postprocessing. |
 | `tex2html-active-modules` | Hash table mapping module names to JSON options for the current TeX page or index.  Treat it as read-only.  Objects are hash tables and arrays are vectors. |

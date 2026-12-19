@@ -1,0 +1,22 @@
+\documentclass{article}
+\usepackage{amsmath,amsthm}
+\usepackage{xr-hyper}
+\usepackage{hyperref}
+\newcounter{chap}
+\input{chapters}\chapnumber{\jobname}
+\renewcommand{\thesection}{\thechap.\arabic{section}}
+\numberwithin{equation}{section}
+\newtheorem{problem}{Problem}[section]
+\title{Warm-up}
+\begin{document}
+\maketitle
+\refstepcounter{chap}\label{chap}
+\section{Warm-up heading}\label{sec:start}
+\begin{problem}\label{pr:start}
+Show that
+\begin{equation}\label{eq:start}
+1 + 1 = 2.
+\end{equation}
+\end{problem}
+A warm-up.
+\end{document}

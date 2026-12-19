@@ -182,14 +182,20 @@ class RepositoryTest(unittest.TestCase):
         documents = {"fallback.tex", "exact.tex", "importer.tex", "other.tex"}
         previous = {"inputs": {"exact.tex": [], "importer.tex": []}}
         args = argparse.Namespace(all=False, force=[], since=base)
+        # The build follows the importer through the aux file of the other note.
         self.assertEqual(cli.plan(args, {}, {}, previous, documents, [], None),
-                         {"fallback.tex", "importer.tex", "other.tex"})
+                         {"fallback.tex", "other.tex"})
+        Path("other.tex").unlink()
+        self.commit("Remove other note")
+        self.assertEqual(cli.plan(args, {}, {}, previous, documents - {"other.tex"}, [], None),
+                         {"fallback.tex", "importer.tex"})
 
     def test_latexmk_input_rows_exclude_generated_and_outside_files(self):
         files = ("note.tex", "fig/a figure.pdf", "refs.bib", "note.out", "note.bbl",
-                 "other.tex", "other.aux", "not-read.sty", "generated.sty")
+                 "other.tex", "other.aux", "not-read.sty", "generated.sty", "input.tex")
         for name in files:
             write(name)
+        write("note.tex", "\\externaldocument{other}\n\\input{input}\n")
         database = [
             "# Fdb version 4",
             '["bibtex note"] 1.0 "note.aux" "note.bbl" "note" 2.0 0',
@@ -198,13 +204,13 @@ class RepositoryTest(unittest.TestCase):
             '  "note.bbl"',
             '["pdflatex"] 1.0 "note.tex" "note.pdf" "note" 2.0 0',
         ]
-        for filename in ("note.tex", "fig/a figure.pdf", "note.out", "note.bbl",
+        for filename in ("note.tex", "fig/a figure.pdf", "note.out", "note.bbl", "other.tex", "input.tex",
                          "other.aux", "generated.sty", "/texmf/global.sty", "../outside.sty"):
             database.append(f'  "{filename}" 1.0 12 abc ""')
         database.append('  "not-read.sty" 0 -1 0 ""')
         write("note.fdb_latexmk", "\n".join(database))
         self.assertEqual(cli.latexmk_inputs("note.tex", set(files) - {"generated.sty"}),
-                         ["fig/a figure.pdf", "note.tex", "refs.bib"])
+                         ["fig/a figure.pdf", "input.tex", "note.tex", "refs.bib"])
 
     def test_final_failure_removes_aux_and_restores_outputs(self):
         write("note.tex")
@@ -213,7 +219,7 @@ class RepositoryTest(unittest.TestCase):
         write("previous/note.aux", "old aux")
         attempts = []
 
-        def fail(name, _env):
+        def fail(name, _env, *_args, **_options):
             attempts.append(name)
             for suffix in ("pdf", "html", "aux"):
                 write(f"note.{suffix}", "failed output")
@@ -239,7 +245,7 @@ class RepositoryTest(unittest.TestCase):
         for changing, expected in ((True, "abcdeabcdabcab"), (False, "abcdeabcd")):
             attempts = []
 
-            def compile_note(name, _env):
+            def compile_note(name, _env, *_args, **_options):
                 attempts.append(name[0])
                 write(Path(name).with_suffix(".aux"), str(len(attempts)) if changing else "stable")
                 return True
@@ -249,6 +255,144 @@ class RepositoryTest(unittest.TestCase):
                     patch.object(cli, "latexmk_inputs", return_value=[]):
                 cli.build_tex(documents, {}, {}, None, {}, {}, set(documents))
             self.assertEqual("".join(attempts), expected)
+
+    def test_parallel_jobs_wait_for_related_notes_and_print_in_order(self):
+        import threading
+        import time
+        from tex_site_jobs import run_ordered
+        names = [f"n{index}" for index in range(8)]
+        related = {"n1": {"n0"}, "n3": {"n1", "n6"}, "n5": {"n4"}}
+        events = []
+        lock = threading.Lock()
+
+        def job(name):
+            with lock:
+                events.append(("start", name))
+            time.sleep(0.02 if name in {"n0", "n2"} else 0.005)
+            with lock:
+                events.append(("end", name))
+            return name.upper(), f"log {name}\n".encode()
+
+        logs = {}
+        for jobs in (1, 4):
+            output = io.StringIO()
+            events.clear()
+            self.assertEqual(run_ordered(names, related, job, jobs, output=output),
+                             [name.upper() for name in names])
+            logs[jobs] = output.getvalue()
+            for later, earlier in (("n1", "n0"), ("n3", "n1"), ("n6", "n3"), ("n5", "n4")):
+                self.assertLess(events.index(("end", earlier)), events.index(("start", later)))
+        self.assertEqual(logs[4], logs[1])
+        self.assertEqual(logs[1], "".join(f"log {name}\n" for name in names))
+
+    def test_mentioned_notes_match_whole_stems(self):
+        from tex_site_jobs import mentioned_notes
+        sources = {"a.tex": "\\externaldocument[x-]{b}\n\\includegraphics{c.pdf}",
+                   "b.tex": "see bc and a-b", "c.tex": "", "bc.tex": "b"}
+        self.assertEqual(mentioned_notes(sources),
+                         {"a.tex": {"b.tex", "c.tex"}, "b.tex": {"bc.tex"}, "c.tex": set(),
+                          "bc.tex": {"b.tex"}})
+
+    def test_parallel_build_matches_sequential_build(self):
+        documents = [f"{stem}.tex" for stem in "abcdef"]
+        write("a.tex", "\\externaldocument{c}\n")
+        write("b.tex", "\\externaldocument{a}\n")
+        write("c.tex", "\\externaldocument{b}\n")
+        write("d.tex", "\\externaldocument{f}\n")
+        write("e.tex")
+        write("f.tex", "\\externaldocument{e}\n")
+        results = {}
+        for jobs in (1, 3):
+            for name in documents:
+                Path(name).with_suffix(".aux").unlink(missing_ok=True)
+            attempts = []
+
+            def compile_note(name, _env, log=None, reuse=False):
+                # Each aux file records the aux files its note read.
+                source = Path(name).read_text()
+                read = [f"{stem}:{cli.aux_contents(stem + '.tex')!r}"
+                        for stem in cli.EXTERNAL_DOCUMENT.findall(source)]
+                attempts.append(name)
+                write(Path(name).with_suffix(".aux"), f"{name} {len(read)} {read}"[:60])
+                log.print(f"compiled {name} after {read}")
+                return True
+
+            output = io.BytesIO()
+            stdout = io.TextIOWrapper(output, encoding="utf-8")
+            with patch.object(cli, "compile_tex", side_effect=compile_note), \
+                    patch.object(cli, "convert_tex", return_value=True), \
+                    patch.object(cli, "latexmk_inputs", return_value=[]), \
+                    patch.object(sys, "stdout", stdout):
+                built = cli.build_tex(documents, {}, {}, None, {}, {}, set(documents), jobs=jobs)
+            stdout.flush()
+            stdout.detach()
+            auxes = {name: cli.aux_contents(name) for name in documents}
+            results[jobs] = (sorted(attempts), built, auxes, output.getvalue().decode())
+        self.assertEqual(results[3], results[1])
+
+    def test_build_follows_changed_aux_files_to_unselected_importers(self):
+        write("target.tex")
+        write("importer.tex", "\\externaldocument{target}\n")
+        write("other.tex", "\\externaldocument{unchanged}\n")
+        write("unchanged.tex")
+        for name in ("target", "unchanged"):
+            write(f"{name}.aux", "old")
+        for contents, expected in (("old", ["target.tex"]), ("new", ["target.tex", "importer.tex"])):
+            write("target.aux", "old")
+            attempts = []
+
+            def compile_note(name, _env, *_args, **_options):
+                attempts.append(name)
+                write(Path(name).with_suffix(".aux"), contents)
+                return True
+
+            with patch.object(cli, "compile_tex", side_effect=compile_note), \
+                    patch.object(cli, "convert_tex", return_value=True), \
+                    patch.object(cli, "latexmk_inputs", return_value=[]), \
+                    redirect_stdout(io.StringIO()):
+                built = cli.build_tex(["target.tex"], {}, {}, None, {}, {}, set(),
+                                      documents={"target.tex", "importer.tex", "other.tex",
+                                                 "unchanged.tex"})
+            self.assertEqual(attempts, expected)
+            self.assertEqual(built, sorted(expected))
+
+    def test_plan_selects_notes_that_read_changed_chapter_rows(self):
+        write("config.json", '{"modules":{"chapters":{}}}')
+        write("index.org", "".join(f"- [[file:2026010{n}T000000--n{n}.html]]\n" for n in range(1, 5)))
+        notes = {n: f"2026010{n}T000000--n{n}.tex" for n in range(1, 6)}
+        write(notes[1], "\\input{chapters}\\chapnumber{\\jobname}\n")
+        write(notes[2], f"\\input{{chapters}}\\chapnumber{{20260102T000000}}\n"
+              f"\\externaldocument{{{Path(notes[1]).stem}}}\n")
+        write(notes[3], "\\input{chapters}\\chapnumber{20260103T000000}\n"
+              "\\newcommand{\\pending}{\\chapnumber{20260101T000000}}\n")
+        write(notes[4], "\\input{chapters}\\chapnumber{20260104T000000}\n")
+        write(notes[5], "\\chapnumber{20260101T000000}\n")
+        documents = set(notes.values())
+        config, _ = cli.read_config()
+        cli.write_changes(Path.cwd(), cli.chapter_changes(Path.cwd(), config["modules"]["chapters"],
+                                                          documents))
+        base = self.commit("Base")
+        inputs = {name: ["chapters.tex", name] for name in documents if name != notes[5]}
+        inputs[notes[5]] = [notes[5]]
+        previous = {"inputs": inputs}
+        args = argparse.Namespace(all=False, force=[], since=base)
+
+        def plan():
+            return cli.plan(args, config, {}, previous, documents, [], None,
+                            lambda path: cli.previous_source(path, base, None))
+
+        # Swap the first two notes: their own rows change, and so does the
+        # row that the third note names.  The second note follows the first
+        # through its aux file.  The fifth does not read the table.
+        write("index.org", "".join(f"- [[file:2026010{n}T000000--n{n}.html]]\n" for n in (2, 1, 3, 4)))
+        cli.write_changes(Path.cwd(), cli.chapter_changes(Path.cwd(), config["modules"]["chapters"],
+                                                          documents))
+        self.commit("Swap")
+        self.assertEqual(plan(), {notes[1], notes[2], notes[3]})
+        table = Path("chapters.tex").read_text()
+        write("chapters.tex", table.replace("Do not edit.", "Do not edit!"))
+        self.commit("Edit the table header")
+        self.assertEqual(plan(), {notes[1], notes[2], notes[3], notes[4]})
 
     def test_preview_publishes_status_one_and_keeps_old_site_on_stop(self):
         write("README.md", "tracked")
@@ -302,6 +446,54 @@ class RepositoryTest(unittest.TestCase):
                 ("last", "4", "4. last", "last", "Continued", "index.org", 4),
             ],
         )
+
+    def test_area_chapters_follow_parts_across_includes_and_keep_named_labels(self):
+        prefix = ":PROPERTIES:\n:CUSTOM_ID: part\n:LABEL_PREFIX: TEN\n:END:\n"
+        write("index.org", "- [[file:a.html][9. Start]]\n* First\n" + prefix +
+              '#+INCLUDE: "more.org"\n* Again\n' + prefix +
+              "- [[file:f.html][CMP 12. Moved]]\n* Other\n- [[file:g.html][W1. Warm-up]]\n"
+              "- [[file:h.html]]\n")
+        write("more.org", "- [[file:b.html][8. Text]]\n** Subheading\n"
+              "- [[file:c.html][S1. Side]]\n- [[file:d.html]]\n* Second\n" +
+              prefix.replace("TEN", "CMP") + "- [[file:e.html][Text]]\n")
+        docs = {f"{stem}.tex" for stem in "abcdefgh"}
+        changes = cli.chapter_changes(Path.cwd(), {}, docs)
+        table = changes[Path("chapters.tex")]
+        self.assertIn(r"\chapters@set{f}{TEN 3}% f", table)
+        # Sheets print their own area's numbers without the code.  Pandoc,
+        # which reads the table too, skips the argument of \@firstofone.
+        self.assertIn("\n\\@firstofone{%\n", table)
+        self.assertIn(r"\expandafter\chapters@@parse\chapters@@value\@nil}}", table)
+        self.assertNotIn(r"\edef\thechap", table.split(r"\providecommand\chapnumber")[1])
+        for path, contents in changes.items():
+            write(path, contents)
+        self.assertEqual(cli.chapter_changes(Path.cwd(), {}, docs), {})
+        entries = read_collection(Path.cwd(), Path("index.org"), docs)
+        self.assertEqual([entry.label for entry in entries],
+                         ["1. Start", "TEN 1. Text", "TEN S1. Side", "TEN 2. d",
+                          "CMP 1. Text", "TEN 3. Moved", "W1. Warm-up", "2. h"])
+        write("more.org", "* Bad\n" + prefix.replace("TEN", r"\oops"))
+        with self.assertRaisesRegex(CollectionError, "more.org:4: .*LABEL_PREFIX"):
+            cli.chapter_changes(Path.cwd(), {}, docs)
+
+    def test_area_numbers_in_aux_files_print_as_in_their_sheet(self):
+        from tex_site_chapters import area_number, aux_area
+        from tex_site_tags import aux_numbers
+        write("note.aux", "\\relax\n\\providecommand\\chapters@@inarea[1]{}\\chapters@@inarea{ERH}\n"
+              "\\newlabel{chap}{{\\csname chapters@@number\\endcsname {ERH} {7}}{1}{}{chap.1}{}}\n"
+              "\\newlabel{pr}{{\\csname chapters@@number\\endcsname {ERH} {7}.2.1}{1}{}{problem.2.1}{}}\n"
+              "\\newlabel{eq}{{(\\chapters@@number {ERH}{S1}.1)}{1}{}{equation.1}{}}\n"
+              "\\newlabel{plain}{{3.1}{1}}\n")
+        self.assertEqual(aux_numbers(Path("note.aux")),
+                         {"chap": "ERH 7", "pr": "7.2.1", "eq": "(S1.1)", "plain": "3.1"})
+        self.assertEqual(aux_area(Path("note.aux").read_text()), "ERH")
+        self.assertEqual(area_number(r"\csname chapters@@number\endcsname {ERH} {7}.2.1", "TEN"), "ERH 7.2.1")
+        self.assertEqual(area_number(r"\protect \csname chapters@@number\endcsname{ERH}{7}", "ERH"), "ERH 7")
+        self.assertEqual(area_number(r"\protect\csname chapters@@number\endcsname {ERH} {7}.2", "ERH"), "7.2")
+        # tex-site 1.12.0 wrote the marker without \csname, as in the equation above.
+        self.assertEqual(area_number(r"\chapters@@number {ERH}{7}.2.1", "TEN"), "ERH 7.2.1")
+        self.assertEqual(area_number(r"\chapters@@number{ERH}{7}", "ERH"), "ERH 7")
+        self.assertEqual(area_number(r"\chapters@@number {ERH}{7}.2", None), "ERH 7.2")
 
     def test_collection_reports_duplicate_entries_and_recursive_includes(self):
         write("index.org", '- [[file:a.html][S3. First]]\n#+INCLUDE: "other.org"\n')
@@ -360,6 +552,7 @@ class RepositoryTest(unittest.TestCase):
             rf"\chapters@set{{20261125T001000}}{{2}}% {stem}",
         ])
         self.assertIn(r"List it in contents.org\MessageBreak", table)
+        self.assertNotIn("chapters@@", table)
         paths = (guide, Path("contents.org"), output)
         times = [file.stat().st_mtime_ns for file in paths]
         for command in ("check", "update"):
@@ -517,6 +710,7 @@ class RepositoryTest(unittest.TestCase):
             ("feedback", {"providers": ["anthropic", "anthropic"]}),
             ("feedback", {"providers": ["unknown"]}),
             ("feedback", {"models": {"openai": False}}),
+            ("tutor", False), ("tutor", None), ("tutor", "true"), ("tutor", {"instruction": False}),
         ):
             with self.subTest(key=key, value=value):
                 write("config.json", json.dumps({
@@ -535,6 +729,50 @@ class RepositoryTest(unittest.TestCase):
         config["modules"]["exercises"]["reviewLabels"] = []
         write("config.json", json.dumps(config))
         self.assertEqual(cli.read_config()[0], config)
+
+    def test_tutor_publishes_exercise_context_without_feedback(self):
+        config = {"site": {"id": "test"}, "modules": {"exercises": {"documents": ["sheet.tex"]}}}
+        exercises = config["modules"]["exercises"]
+        write("sheet.tex", "\\begin{document}\n\\begin{problem}\\label{pr:one}\nA problem.\n"
+              "\\end{problem}\n\\end{document}\n")
+        write("sheet.html", '<head><meta name="tex-site:source" content="sheet.tex"></head>'
+              '<div class="problem" id="pr:one" data-progress-ids=\'["sheet.tex#pr:one"]\'></div>')
+        self.assertIsNone(cli.context_options(config, "sheet.tex"))
+        for tutor in (True, {}, {"instruction": "Help me work through the sheet."}):
+            with self.subTest(tutor=tutor):
+                exercises["tutor"] = tutor
+                write("config.json", json.dumps(config))
+                settings = cli.read_config()[0]
+                self.assertEqual(settings, config)
+                self.assertIsNone(cli.context_options(settings, "other.tex"))
+                options = cli.context_options(settings, "sheet.tex")
+                self.assertEqual(cli.publish_context("sheet.tex", options, lambda _: False), Path("sheet.txt"))
+                self.assertIn("% End problem: sheet.tex#pr:one\n", Path("sheet.txt").read_text())
+                self.assertIn('rel="alternate" type="text/plain" href="sheet.txt"', Path("sheet.html").read_text())
+
+    def test_migration_options_validate_namespaces_and_discussion_routes(self):
+        settings = {"repo": "owner/site", "repoId": "repo", "category": "General", "categoryId": "id"}
+        route = dict(settings, documents=["old*.tex"])
+        comments = dict(settings, overrides=[dict(route, pageTerm="old/{stem}")])
+        shared = dict(settings, overrides=[dict(route, termPrefix="old")])
+        exercises = {"documents": ["*"], "shared": shared, "importFrom": ["old"], "progressPages": ["goal.org"]}
+        config = {"site": {"id": "merged"}, "modules": {"exercises": exercises, "comments": comments}}
+        write("config.json", json.dumps(config))
+        with patch.object(config_reader, "warn") as warning:
+            self.assertEqual(config_reader.read_config()[0], config)
+            warning.assert_not_called()
+        for obj, key, bad in (
+                (exercises, "importFrom", [[""], ["merged"], ["other:done"], "old"]),
+                (comments, "overrides", [{}, [False], [{}], [dict(route, documents=[])],
+                                         [dict(route, pageTerm="")], [dict(route, repo="invalid")]]),
+                (shared, "overrides", [[dict(route, termPrefix=" ")], [{"documents": ["*"], "repo": "a/b"}]])):
+            original = obj[key]
+            for value in bad:
+                obj[key] = value
+                write("config.json", json.dumps(config))
+                with self.subTest(value=value), self.assertRaisesRegex(cli.ConfigError, key):
+                    config_reader.read_config()
+            obj[key] = original
 
     def test_shared_solutions_validate_giscus_and_publish_the_frame_without_page_comments(self):
         shared = {"repo": "owner/workbook", "repoId": "repo-id",

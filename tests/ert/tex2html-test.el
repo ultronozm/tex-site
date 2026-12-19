@@ -100,6 +100,21 @@
     (should (string-search "toggle-proof" (substring html (string-search "<script>" html))))
     (should-not (string-search "data-default-text" html))))
 
+;; A label number with a character that XML escaping changes (here an
+;; apostrophe, as LaTeX writes for K5\ensuremath{'}) used to clobber the
+;; match data before the reference text was replaced.
+(ert-deftest tex2html-test-reference-number-needs-escaping ()
+  "A reference whose number needs XML escaping is resolved."
+  (with-temp-buffer
+    (insert "<p>See (<a href=\"#dfr:K5p\" data-reference-type=\"ref\""
+            " data-reference=\"dfr:K5p\">[dfr:K5p]</a>).</p>")
+    (let ((labels (make-hash-table :test 'equal)))
+      (puthash "dfr:K5p" "K5'" labels)
+      (cl-letf (((symbol-function 'tex2html--label-number)
+                 (lambda (table label) (gethash label table))))
+        (tex2html--fix-references labels nil))
+      (should (string-search "data-reference=\"dfr:K5p\">K5&apos;</a>" (buffer-string))))))
+
 (ert-deftest tex2html-test-postprocess ()
   "The whole post-processing, on a note with an aux file."
   (let* ((dir (make-temp-file "tex2html-test" t))
@@ -347,6 +362,37 @@
       (should (string-search "id=\"section\">§2. Title <em>text</em> <a href=\"#link\">Link</a></h1>" html))
       (should (string-search "id=\"toc-section\">§2. Title <em>text</em> Link</a>" html)))))
 
+(ert-deftest tex2html-v1-heading-label-in-layout-environment ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json" "{\"modules\":{\"stable-tags\":{}}}")
+    (tex2html-test--write "tags.tsv" "2222\tn\tsec:back\n")
+    (let ((html (tex2html-test--page
+                 "n.tex"
+                 (concat "<a href=\"#sec:back\" id=\"toc-sec:back\">Looking back</a>"
+                         "<section id=\"sec:back\" class=\"samepage\">\n"
+                         "<h1>Looking back</h1>\n<p>Text.</p></section>"
+                         "<div class=\"minipage\" id='a&amp;b'><h2 class=\"sub\">More</h2></div>")
+                 "\\newlabel{sec:back}{{3}{1}}\n\\newlabel{a&b}{{3.1}{1}}\n")))
+      (should (string-search "id=\"toc-sec:back\">§3. Looking back</a>" html))
+      (should (string-search (concat "<section class=\"samepage\">\n"
+                                     "<h1 id=\"sec:back\">§3. Looking back <a class=\"stable-tag\"")
+                             html))
+      (should (string-search (concat "<div class=\"minipage\">"
+                                     "<h2 class=\"sub\" id='a&amp;b'>§3.1. More</h2>")
+                             html)))))
+
+(ert-deftest tex2html-v1-leave-unrelated-wrapper-ids-alone ()
+  (tex2html-test--in-content-root
+    (let* ((body (concat "<section id=\"auto\" class=\"samepage\"><h1>Auto</h1></section>"
+                         "<div id=\"box\" class=\"center\"><h2 id=\"own\">Title</h2></div>"
+                         "<div id=\"left\" class=\"flushleft\"><p>Text.</p><h2>Later</h2></div>"
+                         "<section id=\"lem\" class=\"lemma\"><h2>Lemma</h2></section>"
+                         "<div id=\"note\" class=\"center\" role=\"note\"><h2>Note</h2></div>"))
+           (html (tex2html-test--page "n.tex" body
+                                      (concat "\\newlabel{box}{{1}{1}}\n\\newlabel{left}{{2}{1}}\n"
+                                              "\\newlabel{lem}{{3}{1}}\n\\newlabel{note}{{4}{1}}\n"))))
+      (should (string-search body html)))))
+
 (ert-deftest tex2html-v1-bibliography ()
   (tex2html-test--in-content-root
     (tex2html-test--write
@@ -522,6 +568,97 @@
             (should (< module css))
           (should-not module))))))
 
+(ert-deftest tex2html-area-title-and-preview-share-the-standalone-number ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+      "{\"modules\":{\"chapters\":{\"output\":\"numbers.tex\"},\"reference-previews\":{}}}")
+    (tex2html-test--write "numbers.tex" "\\chapters@set{note}{TEN S1}% note\n")
+    (let ((body "<h1 class=\"title\">Results</h1><h1 id=\"s\">Main</h1>")
+          (aux "\\newlabel{chap}{{TEN S1}{1}}\n\\newlabel{s}{{TEN S1.2}{1}}\n"))
+      (with-temp-buffer
+        (insert (tex2html-test--page "note.tex" body aux))
+        (should (= 1 (how-many "tex-site:chapter" (point-min) (point-max))))
+        (should (string-search "TEN S1. Results" (buffer-string)))
+        (should (string-search "§TEN S1.2. Main" (buffer-string))))
+      (should-not (string-search "TEN S1" (tex2html-test--page "other.tex" body))))))
+
+(ert-deftest tex2html-area-numbers-drop-the-referring-sheets-own-code ()
+  "Print area numbers as LaTeX does in the sheet that refers to them."
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json" "{\"modules\":{\"reference-previews\":{}}}")
+    (tex2html-test--write "note.tex" (concat "\\externaldocument[s-]{same}\n"
+                                             "\\externaldocument[o-]{other}\n"))
+    (dolist (sibling '(("same" "ERH" "2") ("other" "TEN" "S1")))
+      (pcase-let ((`(,stem ,code ,number) sibling))
+        (tex2html-test--write
+         (concat stem ".aux")
+         (format (concat "\\providecommand\\chapters@@inarea[1]{}\\chapters@@inarea{%s}\n"
+                         "\\newlabel{chap}{{\\csname chapters@@number\\endcsname {%s} {%s}}{1}{}{chap.1}{}}\n"
+                         "\\newlabel{pr}{{\\csname chapters@@number\\endcsname {%s} {%s}.1.2}{1}{}{problem.1}{}}\n")
+                 code code number code number))))
+    (let* ((aux (concat "\\providecommand\\chapters@@inarea[1]{}\\chapters@@inarea{ERH}\n"
+                        "\\newlabel{chap}{{\\csname chapters@@number\\endcsname {ERH} {7}}{1}{}{chap.1}{}}\n"
+                        "\\newlabel{sec}{{\\protect \\csname chapters@@number\\endcsname {ERH} {7}.1}{1}{Start}{section.1}{}}\n"
+                        "\\newlabel{pr}{{\\csname chapters@@number\\endcsname {ERH} {7}.1.1}{1}{}{problem.1.1}{}}\n"
+                        ;; The form that tex-site 1.12.0 wrote.
+                        "\\newlabel{eq}{{\\chapters@@number {ERH}{7}.1.1}{1}{}{equation.1.1}{}}\n"))
+           (refs (mapconcat
+                  (lambda (label)
+                    (format "<a href=\"#%s\" data-reference-type=\"%s\" data-reference=\"%s\">[%s]</a>"
+                            label (if (equal label "eq") "eqref" "ref") label label))
+                  '("chap" "sec" "pr" "eq" "s-chap" "s-pr" "o-chap" "o-pr") " "))
+           (body (concat "<h1 id=\"sec\">Start</h1>"
+                         "<div class=\"problem\" id=\"pr\"><p><strong>Problem 1</strong>.</p></div>"
+                         "<p>" refs "</p>"))
+           (html (tex2html-test--page "note.tex" body aux)))
+      (dolist (text '("<meta name=\"tex-site:chapter\" content=\"ERH 7\">"
+                      "<h1 id=\"sec\">§7.1. Start</h1>"
+                      "data-tex-number=\"7.1.1\"><p><strong>Problem 7.1.1</strong>"
+                      ">ERH 7</a> " ">7.1</a> " ">7.1.1</a> " ">(7.1.1)</a> "
+                      "data-reference=\"s-chap\">ERH 2</a>" "data-reference=\"s-pr\">2.1.2</a>"
+                      "data-reference=\"o-chap\">TEN S1</a>" "data-reference=\"o-pr\">TEN S1.1.2</a>"))
+        (should (string-search text html)))
+      (should-not (string-search "chapters@@" html))
+      ;; Without a recorded area, as outside any sheet, every number keeps its code.
+      (should (equal (gethash "pr" (tex2html-label-number-hash-table "note.aux")) "ERH 7.1.1"))
+      (should (equal (gethash "pr" (let ((tex2html--label-area "TEN"))
+                                     (tex2html-label-number-hash-table "other.aux")))
+                     "S1.1.2")))))
+
+(ert-deftest tex2html-area-title-keeps-existing-labels ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json" "{\"modules\":{\"chapters\":{}}}")
+    (tex2html-test--write "chapters.tex" "\\chapters@set{note}{TEN S1}% note\n")
+    (tex2html-test--write "note.tex" "")
+    (tex2html-test--write "note.aux" "")
+    (tex2html-test--write "note.html"
+      (concat "<html><head><title>TEN S1. Results</title><style></style></head>"
+              "<body><h1 class=\"title\">Chapter TEN S1. Results</h1></body></html>"))
+    (tex2html-postprocess-file "note.html" "note.tex")
+    (let ((page (tex2html-test--read "note.html")))
+      (should (string-search "<title>TEN S1. Results</title>" page))
+      (should (string-search "<h1 class=\"title\">Chapter TEN S1. Results</h1>" page)))))
+
+(ert-deftest tex2html-routes-discussions-by-the-first-matching-basename ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+      (concat "{\"modules\":{\"comments\":{\"repo\":\"a/new\",\"overrides\":["
+              "{\"documents\":[\"old-*.tex\"],\"repo\":\"b/old\",\"pageTerm\":\"old/{stem}\"},"
+              "{\"documents\":[\"old-a.tex\"],\"repo\":\"later/match\"}]},"
+              "\"exercises\":{\"documents\":[\"*\"],\"shared\":{\"repo\":\"a/new\",\"overrides\":["
+              "{\"documents\":[\"old-?.tex\"],\"repo\":\"c/old\",\"termPrefix\":\"old\"}]}}}}"))
+    (dolist (name '("old-a.tex" "Old-a.tex"))
+      (let* ((old (equal name "old-a.tex"))
+             (modules (gethash "modules" (tex2html-test--page-config (tex2html-test--page name ""))))
+             (comments (gethash "comments" modules))
+             (shared (gethash "shared" (gethash "exercises" modules))))
+        (should (equal (gethash "repo" comments) (if old "b/old" "a/new")))
+        (should (equal (gethash "repo" shared) (if old "c/old" "a/new")))
+        (should (equal (gethash "pageTerm" comments) (and old "old/{stem}")))
+        (should (equal (gethash "termPrefix" shared) (and old "old")))
+        (should-not (gethash "overrides" comments))
+        (should-not (gethash "overrides" shared))))))
+
 (ert-deftest tex2html-reference-previews-publish-the-aux-chapter-number ()
   (tex2html-test--in-content-root
     (tex2html-test--write "config.json"
@@ -594,6 +731,18 @@
       (tex2html-test--write "config.json" "{}")
       (tex2html-make-index)
       (should-not (string-search "tex-site-config" (tex2html-test--read "index.html"))))))
+
+(ert-deftest tex2html-org-note-book-macros-override-included-fallbacks ()
+  (tex2html-test--in-content-root
+    (let ((source "#+INCLUDE: \"fallback.org\"\n\n{{{book-link-notes}}}\n"))
+      (tex2html-test--write "guide.org" source)
+      (tex2html-test--write "fallback.org" "#+MACRO: book-link-notes offline\n")
+      (tex2html-test--write "generated.org" "#+MACRO: book-link-notes [[file:notes.pdf][Notes]]\n")
+      (tex2html-convert-org-file "guide.org" nil nil (expand-file-name "generated.org"))
+      (should (string-search "href=\"notes.pdf\">Notes</a>" (tex2html-test--read "guide.html")))
+      (should (equal source (tex2html-test--read "guide.org")))
+      (tex2html-convert-org-file "guide.org")
+      (should (string-search "offline" (tex2html-test--read "guide.html"))))))
 
 (ert-deftest tex2html-v1-index-and-org-from-content-root ()
   (tex2html-test--in-content-root
@@ -675,6 +824,27 @@
         (should (= (how-many "data-sheet-progress=\"" (point-min) (point-max)) 3))
         (should-not (re-search-forward "<a href=\"other.html\"[^>]*data-sheet-progress" nil t))
         (should (re-search-forward "data-sheet-progress=\"\\[\\[&quot;ABCD&quot;,&quot;old&quot;\\]\\]\"" nil t))))))
+
+(ert-deftest tex2html-exercises-org-progress-page-needs-no-index-or-panel ()
+  (tex2html-test--in-content-root
+    (tex2html-test--write "config.json"
+      (concat "{\"modules\":{\"exercises\":{\"documents\":[\"*.tex\"],"
+              "\"reviewLabels\":[\"review\"],\"progressPages\":[\"goal*.org\"]}}}"))
+    (tex2html-test--write "sheet.html"
+      (concat "<meta name=\"tex-site:source\" content=\"sheet.tex\">"
+              "<div id=\"review\" data-progress-ids=\"[&quot;TAG&quot;]\">"
+              "<p><strong>Problem TEN 2.1</strong></p></div>"))
+    (dolist (stem '("goal" "other"))
+      (tex2html-test--write (concat stem ".org") "- [[file:sheet.html][TEN 2. Sheet]]\n")
+      (tex2html-convert-org-file (expand-file-name (concat stem ".org"))))
+    (let* ((html (tex2html-test--read "goal.html"))
+           (options (gethash "exercises" (gethash "modules" (tex2html-test--page-config html)))))
+      (should (string-search "data-sheet-progress" html))
+      (should (string-search "tex-site:review-problems" html))
+      (should (string-search "tex-site/exercises/exercises.js" html))
+      (should (string-search "\"indexPanel\":false" html))
+      (should (equal (gethash "documents" options) ["*.tex"]))
+      (should-not (string-search "tex-site/exercises/" (tex2html-test--read "other.html"))))))
 
 (ert-deftest tex2html-exercises-index-selects-chapter-and-explicit-links ()
   (tex2html-test--in-content-root

@@ -14,6 +14,7 @@
   "modules": {
     "exercises": {
       "documents": ["exercises.tex"],
+      "progressPages": ["notes.org"],
       "indexLinks": "chapters",
       "reviewLabels": ["pr:back-*"],
       "feedback": {"providers": ["anthropic", "openai"]}

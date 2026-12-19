@@ -14,7 +14,7 @@ import tempfile
 import unicodedata
 from urllib.parse import quote
 
-from tex_site_chapters import DENOTE_ID
+from tex_site_chapters import DENOTE_ID, area_number, aux_area
 from tex_site_collection import read_collection, site_path
 from tex_site_config import MODULES
 
@@ -173,6 +173,13 @@ def check_revisions(registry, revisions):
         check_history(registry.entries, old, revision, restorations)
 
 
+def tag_index(tag):
+    index = 0
+    for char in tag:
+        index = index * len(ALPHABET) + ALPHABET.index(char)
+    return index
+
+
 def next_tag(index):
     chars = []
     for _ in range(4):
@@ -272,15 +279,18 @@ def items(tex, environments):
 
 
 def aux_numbers(path):
-    """Read the first field of each balanced \\newlabel record."""
+    """Read the first field of each balanced \\newlabel record.
+    Area numbers read as they print in the note itself."""
     out = {}
-    for line in read_text(path).splitlines():
+    text = read_text(path)
+    area = aux_area(text)
+    for line in text.splitlines():
         if line.startswith(r"\newlabel{"):
             end = balanced(line, len(r"\newlabel"))
             if end and line.startswith("{{", end):
                 number_end = balanced(line, end + 1)
                 if number_end:
-                    out[line[len(r"\newlabel{"):end - 1]] = line[end + 2:number_end - 1]
+                    out[line[len(r"\newlabel{"):end - 1]] = area_number(line[end + 2:number_end - 1], area)
     return out
 
 
@@ -419,10 +429,13 @@ class Registry:
 
     def assign(self):
         index = 0
+        first = self.options.get("firstTag")
+        if first is not None:
+            if not re.fullmatch(TAG, first):
+                raise TagError(f"stable-tags.firstTag must be four characters from {ALPHABET}")
+            index = tag_index(first)
         if self.entries:
-            for char in max(self.entries):
-                index = index * len(ALPHABET) + ALPHABET.index(char)
-            index += 1
+            index = max(index, tag_index(max(self.entries)) + 1)
         additions = [f"{next_tag(index + i)}\t{sheet}\t{label}\n"
                      for i, (sheet, label) in enumerate(self.missing())]
         if not additions and self.path.exists():
@@ -619,7 +632,13 @@ def render(registry):
             page_head(f"Tag {tag}", True, extra) + body + '<p><a href="../tags.html">All tags</a></p>\n'
             "</body>\n</html>\n")
 
+    order = {stem: i for i, stem in enumerate(registry.collection)}
+    areas = any(" " in entry.number for entry in registry.collection.values())
+
     def position(row):
+        if areas:
+            stem = registry.files[row.sheet].stem
+            return (not front(row), order.get(stem, len(order)), stem, bool(row.label))
         number = chapters[row.sheet]
         return (not front(row), not number.isdigit(), int(number) if number.isdigit() else number,
                 bool(row.label))

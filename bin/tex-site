@@ -16,13 +16,16 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import unicodedata
 
-from tex_site_book import BookError, book_output, build_book, previous_book, removable_book
-from tex_site_chapters import chapter_changes, chapters_output, stale_message, write_changes
+from tex_site_book import book_output, configured_books, previous_books, publish_books, removable_book
+from tex_site_chapters import (chapter_changes, changed_chapter_keys, chapters_output, stale_message,
+                               write_changes)
 from tex_site_collection import CollectionError, site_path
-from tex_site_config import ConfigError, MODULES, read_config, warn
-from tex_site_exercises import (AliasError, exercise_documents, feedback_options, index_chapter_pages,
+from tex_site_config import ConfigError, JobLog, MODULES, read_config, warn
+from tex_site_jobs import JobsError, default_jobs, mentioned_notes, parse_jobs, run_ordered
+from tex_site_exercises import (AliasError, context_options, exercise_documents, index_chapter_pages,
                                 publish_context, published_progress_ids, read_aliases,
                                 registry_progress_id, update_flowcharts, validate_alias_tags,
                                 validate_aliases)
@@ -49,26 +52,62 @@ class SiteError(Exception):
     """The build could not produce a deployable snapshot."""
 
 
-def run(argv, *, env=None, capture=False, check=False, timeout=None):
-    """Run ARGV; with TIMEOUT, kill its whole process group when it expires."""
-    process = subprocess.Popen(
-        argv, env=env, stdin=subprocess.DEVNULL, text=True,
-        encoding="utf-8", errors="surrogateescape",
-        stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.PIPE if capture else None,
-        start_new_session=timeout is not None,
-    )
+RUNNING = set()
+RUNNING_LOCK = threading.Lock()
+
+
+def run(argv, *, env=None, capture=False, check=False, timeout=None, log=None):
+    """Run ARGV; with TIMEOUT, kill its whole process group when it expires.
+
+    With LOG, a JobLog, add the command's interleaved output to it instead
+    of printing it.
+    """
+    if log is not None:
+        streams = {"stdout": subprocess.PIPE, "stderr": subprocess.STDOUT}
+    elif capture:
+        streams = {"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, "text": True,
+                   "encoding": "utf-8", "errors": "surrogateescape"}
+    else:
+        streams = {"text": True, "encoding": "utf-8", "errors": "surrogateescape"}
+    process = subprocess.Popen(argv, env=env, stdin=subprocess.DEVNULL,
+                               start_new_session=timeout is not None, **streams)
+    with RUNNING_LOCK:
+        RUNNING.add(process)
     try:
-        stdout, stderr = process.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        stdout, stderr = process.communicate()
-        warn(f"stopped after {timeout} s: {' '.join(map(str, argv))}")
-        process.returncode = 124
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            stdout, stderr = process.communicate()
+            if log is not None:
+                log.extend(stdout or b"")
+                stdout = None
+            warn(f"stopped after {timeout} s: {' '.join(map(str, argv))}", log)
+            process.returncode = 124
+    finally:
+        with RUNNING_LOCK:
+            RUNNING.discard(process)
+    if log is not None and stdout:
+        log.extend(stdout)
+        stdout = None
     result = subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
     if check:
         result.check_returncode()
     return result
+
+
+def stop_running():
+    """Kill the commands that parallel jobs are still running."""
+    with RUNNING_LOCK:
+        processes = list(RUNNING)
+    for process in processes:
+        try:
+            if process.pid == os.getpgid(process.pid):
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
+        except (OSError, ProcessLookupError):
+            pass
 
 
 def git(*args, capture=True, check=True):
@@ -206,9 +245,9 @@ def restore_previous(document, ref, previous_dir, protected, contexts=()):
                 check=False)
 
 
-def strip_tocindent():
-    # amsart writes these layout labels again on every compile; xr must not read them.
-    for file in Path(".").glob("*.aux"):
+def strip_tocindent(files=None):
+    """Remove amsart's layout labels from FILES, by default every top-level aux file."""
+    for file in Path(".").glob("*.aux") if files is None else files:
         if file.is_file():
             raw = file.read_bytes()
             if b"\\newlabel{tocindent" in raw:
@@ -349,7 +388,14 @@ def recorded_inputs(previous):
 
 
 def dependency_importers(documents, changed, inputs):
+    """Select notes whose recorded or likely inputs changed.
+
+    Importers of notes that are still eligible follow their aux files during
+    the build.  Those of a removed note are selected here.
+    """
     stems = {Path(name).stem for name in changed if Path(name).suffix in {".tex", ".bib"}}
+    removed = {Path(name).stem for name in changed
+               if Path(name).suffix == ".tex" and name not in documents}
     patterns = {"{" + stem + "}" for stem in stems}
     importers = set()
     for name in documents:
@@ -357,13 +403,65 @@ def dependency_importers(documents, changed, inputs):
             importers.add(name)
         elif patterns and name.endswith(".tex"):
             source = Path(name).read_text(encoding="utf-8", errors="surrogateescape")
-            if (stems.intersection(EXTERNAL_DOCUMENT.findall(source))
+            if (removed.intersection(EXTERNAL_DOCUMENT.findall(source))
                     or (name not in inputs and any(pattern in source for pattern in patterns))):
                 importers.add(name)
     return importers
 
 
-def plan(args, config, identity, previous, documents, rebuild, preview_changes):
+def chapter_readers(config, documents, changed, inputs, old_source):
+    """Return the chapter table's path and the notes that read its changed rows.
+
+    A note reads a row if the row is its own or if its source names the
+    row's key outside line-start \\externaldocument declarations, whose
+    targets the build follows through their aux files.  Return None when
+    the table did not change or its other lines changed too.
+    """
+    options = config.get("modules", {}).get("chapters")
+    if options is None:
+        return None
+    table = site_path(Path.cwd(), chapters_output(options)).as_posix()
+    if table not in changed or old_source is None:
+        return None
+    old = old_source(table)
+    try:
+        new = Path(table).read_bytes()
+    except FileNotFoundError:
+        return None
+    if old is None:
+        return None
+    keys = changed_chapter_keys(old.decode("utf-8", "surrogateescape"),
+                                new.decode("utf-8", "surrogateescape"))
+    if keys is None:
+        return None
+    stems, names = keys
+    readers = set()
+    for name in documents:
+        if not name.endswith(".tex") or (name in inputs and table not in inputs[name]):
+            continue
+        if Path(name).stem in stems:
+            readers.add(name)
+            continue
+        source = EXTERNAL_DOCUMENT.sub("", Path(name).read_text(encoding="utf-8",
+                                                                errors="surrogateescape"))
+        if any(key in source and re.search(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])", source)
+               for key in names):
+            readers.add(name)
+    return table, readers
+
+
+def previous_source(path, since, previous_dir):
+    """Read PATH from the base commit or, in a preview, from the previous preview."""
+    if since:
+        base = git_commit(since)
+        result = subprocess.run(["git", "show", f"{base}:./{path}"], capture_output=True) if base else None
+        return result.stdout if result and result.returncode == 0 else None
+    if previous_dir is not None and (previous_dir / path).is_file():
+        return (previous_dir / path).read_bytes()
+    return None
+
+
+def plan(args, config, identity, previous, documents, rebuild, preview_changes, old_source=None):
     requested = explicit_documents([*args.force, *rebuild])
     failed_before = previous.get("failedDocuments", [])
     if isinstance(failed_before, list):
@@ -380,6 +478,10 @@ def plan(args, config, identity, previous, documents, rebuild, preview_changes):
             return documents | requested
         requested.update(documents & changed)
         inputs = recorded_inputs(previous)
+        if readers := chapter_readers(config, documents, changed, inputs, old_source):
+            table, notes = readers
+            changed = changed - {table}
+            requested.update(notes)
         requested.update(dependency_importers(documents, changed, inputs))
         known = documents | {path for paths in inputs.values() for path in paths}
         ignored = settings.get("ignore", IGNORE_CHANGES)
@@ -425,25 +527,31 @@ def append_summary(env, text):
         print(f"{text}\n", file=output)
 
 
-def hook(command, env):
-    print(f"Hook: {command}")
-    return run(["bash", "-eo", "pipefail", "-c", command], env=env).returncode == 0
+def hook(command, env, log=None):
+    if log is None:
+        print(f"Hook: {command}", flush=True)
+    else:
+        log.print(f"Hook: {command}")
+    return run(["bash", "-eo", "pipefail", "-c", command], env=env, log=log).returncode == 0
 
 
-def emacs_eval(function, env, argument=None):
-    args = "" if argument is None else " " + json.dumps(str(argument), ensure_ascii=False)
+def emacs_eval(function, env, *arguments):
+    args = "".join(" nil" if arg is None else " " + json.dumps(str(arg), ensure_ascii=False)
+                   for arg in arguments)
     expression = f"({function}{args})"
     return run(["emacs", "--batch", "-l", ENGINE / "tex2html.el", "--eval", expression], env=env)
 
 
-def compile_tex(name, env):
-    strip_tocindent()
-    return run([ENGINE / "compile.sh", name], env=env, timeout=DOCUMENT_TIMEOUT).returncode == 0
+def compile_tex(name, env, log=None, reuse=False):
+    """Compile NAME with latexmk, starting from its own aux file if REUSE."""
+    command = [ENGINE / "compile.sh", *(["--reuse"] if reuse else []), name]
+    return run(command, env=env, timeout=DOCUMENT_TIMEOUT, log=log).returncode == 0
 
 
-def convert_tex(name, env):
+def convert_tex(name, env, log=None):
     return (Path(name).with_suffix(".pdf").is_file()
-            and run([ENGINE / "convert.sh", name], env=env, timeout=DOCUMENT_TIMEOUT).returncode == 0
+            and run([ENGINE / "convert.sh", name], env=env, timeout=DOCUMENT_TIMEOUT,
+                    log=log).returncode == 0
             and Path(name).with_suffix(".html").is_file())
 
 
@@ -458,6 +566,13 @@ def latexmk_inputs(name, tracked):
         return None
     root = Path.cwd()
     inputs = set()
+    # xr opens an imported note's source only to check that it exists.  The
+    # build follows the imported note through its aux file instead.
+    try:
+        source = note.read_text(encoding="utf-8", errors="surrogateescape")
+    except FileNotFoundError:
+        source = ""
+    imported = {Path(stem + ".tex") for stem in EXTERNAL_DOCUMENT.findall(source)} - {note}
     # Input rows have a size (nonnegative for present inputs); output rows do not.
     for filename in FDB_INPUT.findall(raw):
         path = Path(os.path.abspath(filename))
@@ -473,24 +588,15 @@ def latexmk_inputs(name, tracked):
             continue
         if path.suffix == ".aux" and path.with_suffix(".tex").as_posix() in tracked:
             continue
+        if path in imported:
+            continue
         inputs.add(relative)
     return sorted(inputs)
 
 
-def after_convert(name, settings, env):
+def after_convert(name, settings, env, log=None):
     command = settings.get("afterConvert")
-    return not command or hook(command.replace("{tex}", shlex.quote(name)), env)
-
-
-def xr_second_pass(order):
-    """Yield notes that imported a document that succeeded later in this pass."""
-    later = set(order)
-    for name in order:
-        later.remove(name)
-        source = Path(name).read_text(encoding="utf-8", errors="surrogateescape")
-        if any(str(Path(dependency + ".tex")) in later
-               for dependency in EXTERNAL_DOCUMENT.findall(source)):
-            yield name
+    return not command or hook(command.replace("{tex}", shlex.quote(name)), env, log)
 
 
 def aux_contents(name):
@@ -500,71 +606,103 @@ def aux_contents(name):
         return None
 
 
-def build_tex(documents, settings, env, restore, failures, inputs, tracked, context=None):
-    for name in documents:
-        Path(name).with_suffix(".aux").unlink(missing_ok=True)
+def build_tex(selected, settings, env, restore, failures, inputs, tracked, context=None,
+              documents=(), jobs=1):
+    """Build the SELECTED TeX notes, then the notes whose imported aux files changed.
 
-    def attempt(name, phase):
-        if not compile_tex(name, env):
+    DOCUMENTS are the other eligible TeX notes, whose published outputs were
+    built from the aux files present at the start.  A note that imports an
+    aux file through a line-start \\externaldocument is built again, up to
+    three times, until the aux files it read stop changing.  With JOBS > 1,
+    notes that do not mention each other build in parallel; of two notes
+    that do, the one later in filename order waits for the other, as in a
+    sequential build.  Return the notes that were built, in order.
+    """
+    selected = sorted(selected)
+    documents = sorted(set(documents) | set(selected))
+    sources = {name: Path(name).read_text(encoding="utf-8", errors="surrogateescape")
+               for name in documents if Path(name).is_file()}
+    stems = {Path(name).stem: name for name in documents}
+    imports = {name: sorted({stems[stem] for stem in EXTERNAL_DOCUMENT.findall(source)
+                             if stem in stems} - {name})
+               for name, source in sources.items()}
+    related = mentioned_notes(sources) if jobs > 1 else {}
+    # The aux files that each note's current outputs were built from.
+    seen = {name: {dependency: aux_contents(dependency) for dependency in dependencies}
+            for name, dependencies in imports.items()}
+    lock = threading.Lock()
+    failed = set()
+
+    def stale(name):
+        return any(aux_contents(dependency) != contents
+                   for dependency, contents in seen.get(name, {}).items())
+
+    def make(name, phase, log):
+        if not compile_tex(name, env, log, reuse=phase != " on retry"):
             return False
         recorded = latexmk_inputs(name, tracked)
         if recorded is None:
             inputs.pop(name, None)
-            warn(f"no latexmk input database for {name}")
+            warn(f"no latexmk input database for {name}", log)
         else:
             inputs[name] = recorded
-        if not convert_tex(name, env):
+        if not convert_tex(name, env, log):
             return False
         if context:
             try:
-                context(name)
+                with lock:
+                    context(name)
             except (OSError, ValueError, IndexError) as error:
-                warn(f"{name}: feedback context: {error}")
+                warn(f"{name}: exercise context: {error}", log)
                 return False
-        print(f"OK{phase}: {name}")
-        if not after_convert(name, settings, env):
-            failures[name] = "afterConvert hook failed"
+        log.print(f"OK{phase}: {name}")
+        with lock:
+            if not after_convert(name, settings, env, log):
+                failures[name] = "afterConvert hook failed"
         return True
 
-    def final_failure(name, phase):
-        print(f"FAILED{phase}: {name} (restoring previous artifacts if available)")
-        Path(name).with_suffix(".aux").unlink(missing_ok=True)
-        restore(name)
-        failures[name] = f"compile or conversion failed{phase}"
+    def attempt(name, phase, final):
+        log = JobLog()
+        seen[name] = {dependency: aux_contents(dependency) for dependency in imports.get(name, ())}
+        succeeded = make(name, phase, log)
+        aux = Path(name).with_suffix(".aux")
+        # amsart writes layout labels on every compile; xr must not read them.
+        strip_tocindent([aux])
+        if not succeeded and final:
+            log.print(f"FAILED{phase}: {name} (restoring previous artifacts if available)")
+            aux.unlink(missing_ok=True)
+            with lock:
+                restore(name)
+            failures[name] = f"compile or conversion failed{phase}"
+            failed.add(name)
+        elif not succeeded:
+            log.print(f"FAILED: {name} (will retry)")
+        return succeeded, log
 
-    order = []
-    retry = []
-    for name in documents:
-        if attempt(name, ""):
-            order.append(name)
-        else:
-            retry.append(name)
-            print(f"FAILED: {name} (will retry)")
-    for name in retry:
-        if attempt(name, " on retry"):
-            order.append(name)
-        else:
-            final_failure(name, " on retry")
-    pending = list(xr_second_pass(order))
+    def build_round(names, phase, final):
+        results = run_ordered(names, related, lambda name: attempt(name, phase, final), jobs,
+                              interrupt=stop_running)
+        return [name for name, succeeded in zip(names, results) if not succeeded]
+
+    built = set(selected)
+    retry = build_round(selected, "", False)
+    build_round(retry, " on retry", True)
     for number in range(1, 4):
+        pending = [name for name in documents if name not in failed and stale(name)]
         if not pending:
             break
-        before = {name: aux_contents(name) for name in pending}
-        succeeded = []
-        phase = f" on xr pass {number}"
-        for name in pending:
-            if attempt(name, phase):
-                succeeded.append(name)
-            else:
-                final_failure(name, phase)
-        if all(aux_contents(name) == before[name] for name in succeeded):
-            break
-        pending = list(xr_second_pass(succeeded))
+        added = [name for name in pending if name not in built]
+        if added:
+            print(f"TeX files that import changed aux files: {', '.join(added)}", flush=True)
+        built.update(pending)
+        build_round(pending, f" on xr pass {number}", True)
+    return sorted(built)
 
 
-def build_org(documents, env, restore, failures):
+def build_org(documents, env, restore, failures, macros=None):
+    options = (None, None, macros) if macros else ()
     for name in documents:
-        if (emacs_eval("tex2html-convert-org-file", env, name).returncode == 0
+        if (emacs_eval("tex2html-convert-org-file", env, name, *options).returncode == 0
                 and Path(name).with_suffix(".html").is_file()):
             print(f"OK: {name}")
         else:
@@ -634,7 +772,7 @@ def build(args, previous_dir=None, preview_changes=None):
     with build_environment(args.since) as (env, temporary):
         try:
             return build_site(args, previous_dir, preview_changes, env, temporary)
-        except (SiteError, AliasError, CollectionError, ConfigError, TagError, OSError,
+        except (SiteError, AliasError, CollectionError, ConfigError, TagError, JobsError, OSError,
                 subprocess.CalledProcessError) as error:
             append_summary(env, f"## Build stopped\n\n{error}")
             raise
@@ -710,6 +848,7 @@ def check_alias_history(rows, previous, ref, directory, base, tags, strict):
 
 
 def build_site(args, previous_dir, preview_changes, env, temporary):
+    jobs = getattr(args, "jobs", None) or default_jobs()
     previous_ref = args.previous
     if args.fresh:
         args.previous = ""
@@ -771,38 +910,44 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
         check_alias_history(aliases, alias_previous, alias_ref, alias_directory, base, tags, args.strict)
     prune_orphans(previous, documents, protected)
     selected = plan(args, config, identity, previous, documents,
-                    filter(None, map(str.strip, rebuild)), preview_changes)
+                    filter(None, map(str.strip, rebuild)), preview_changes,
+                    lambda path: previous_source(path, args.since, previous_dir))
     alias_documents = set()
     if aliases_sha256 is not None:
         exercise_options = config["modules"]["exercises"]
         alias_documents = exercise_documents(documents | selected, exercise_options)
         selected.update(name for name in alias_documents if not Path(name).with_suffix(".html").is_file())
-    book = config.get("modules", {}).get("chapters", {}).get("book")
-    book_target = book_output(book) if book is not None else None
-    old_book = previous_book(previous)
-    if book_target or old_book:
+    chapters = config.get("modules", {}).get("chapters", {})
+    targets = {book_output(book) for book in configured_books(chapters)}
+    old_books = previous_books(previous)
+    if targets or old_books:
         note_pdfs = {Path(name).with_suffix(".pdf").as_posix()
                      for name in documents | selected if name.endswith(".tex")}
         book_protected = source_path_guard(tracked | note_pdfs)
-        if book_target and not removable_book(book_target, book_protected):
-            raise SiteError(f"chapters book: output conflicts with a site path: {book_target}")
-        if old_book and old_book != book_target and removable_book(old_book, book_protected):
-            old_book.unlink(missing_ok=True)
+        for target in targets:
+            if not removable_book(target, book_protected):
+                raise SiteError(f"chapters book: output conflicts with a site path: {target}")
+        for old in old_books.keys() - targets:
+            if removable_book(old, book_protected):
+                old.unlink(missing_ok=True)
     old_contexts = context_paths(previous)
     for path in old_contexts:
         name = path.with_suffix(".tex").name
-        if name in documents and feedback_options(config, name) and not path.is_file():
+        if name in documents and context_options(config, name) and not path.is_file():
             selected.add(name)
     tex = sorted(name for name in selected if name.endswith(".tex"))
-    org = sorted(name for name in selected if name.endswith(".org"))
+    # Counts and destinations depend on the built sheets, including carried pages.
+    progress_pages = config.get("modules", {}).get("exercises", {}).get("progressPages", [])
+    if progress_pages and (selected or previous.get("documents") != sorted(documents)):
+        selected.update(name for name in documents if name.endswith(".org")
+                        and any(fnmatchcase(name, pattern) for pattern in progress_pages))
     print(f"TeX files to build: {', '.join(tex) or '(none)'}", flush=True)
-    print(f"Org files to build: {', '.join(org) or '(none)'}", flush=True)
     failures = {}
     contexts = {path for path in old_contexts if path.with_suffix(".html").is_file()}
     built_contexts = set()
 
     def context(name):
-        options = feedback_options(config, name)
+        options = context_options(config, name)
         target = Path(name).with_suffix(".txt")
         if options and publish_context(name, options, protected):
             contexts.add(target)
@@ -820,7 +965,10 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
         restore_previous(name, ref, previous_dir, protected, contexts=old_contexts)
 
     inputs = recorded_inputs(previous)
-    build_tex(tex, settings, env, restore, failures, inputs, tracked, context)
+    built = build_tex(tex, settings, env, restore, failures, inputs, tracked, context,
+                      documents={name for name in documents if name.endswith(".tex")},
+                      jobs=jobs)
+    selected.update(built)
     flowchart_ids = {}
     if aliases_sha256 is not None:
         failed_sheets = alias_documents.intersection(failures)
@@ -831,32 +979,33 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     for path in old_contexts | built_contexts:
         if path not in contexts and not protected(path) and not path.is_dir():
             path.unlink(missing_ok=True)
-    build_org(org, env, restore, failures)
-
+    index_env = env.copy()
+    chapter_pages = index_chapter_pages(config, documents)
+    if chapter_pages is not None:
+        index_env["TEX_SITE_EXERCISE_CHAPTER_PAGES"] = json.dumps(chapter_pages)
     problems = []
+    book_macros = None
+    if targets:
+        book_macros = temporary / "book-link.org"
+        identity.update(publish_books(Path.cwd(), config, documents, old_books, book_macros,
+                                      DOCUMENT_TIMEOUT, problems, jobs))
+        if "books" in chapters:
+            # A carried Org page can refer to any book, including via an include.
+            identity["bookMacrosSha256"] = digest(book_macros.read_bytes())
+            if previous.get("bookMacrosSha256") != identity["bookMacrosSha256"]:
+                selected.update(name for name in documents if name.endswith(".org"))
+    org = sorted(name for name in selected if name.endswith(".org"))
+    print(f"Org files to build: {', '.join(org) or '(none)'}", flush=True)
+    build_org(org, index_env, restore, failures, book_macros if "books" in chapters else None)
+
     default_css = copy_assets(config, previous)
     if tags is not None:
         identity["stableTagRows"] = tags.publish_build(old_tags, failures, protected)
-    book_macros = None
-    if book_target:
-        book_macros = temporary / "book-link.org"
-        try:
-            build_book(Path.cwd(), config, documents, book_target, book_macros, DOCUMENT_TIMEOUT)
-        except BookError as error:
-            problems.append(f"Chapters book failed: {error}")
-            if old_book == book_target and removable_book(book_target, book_protected):
-                book_target.unlink(missing_ok=True)
-        else:
-            identity["chapterBook"] = book_target.as_posix()
     # Search sees rebuilt and carried-forward sheets before site-wide hooks.
     identity.update(publish_search(Path.cwd(), documents, config.get("modules", {}).get("search"),
                                    protected, previous))
     for phase in ("after", "index", "final"):
         if phase == "index":
-            index_env = env.copy()
-            chapter_pages = index_chapter_pages(config, documents)
-            if chapter_pages is not None:
-                index_env["TEX_SITE_EXERCISE_CHAPTER_PAGES"] = json.dumps(chapter_pages)
             if not make_index(index_env, book_macros):
                 problems.append("Index generation failed.")
         else:
@@ -885,7 +1034,10 @@ def build_site(args, previous_dir, preview_changes, env, temporary):
     if head:
         identity["sourceCommit"] = head
     write_metadata(identity)
-    append_summary(env, f"## tex-site build\n\nPlanned {len(tex)} TeX and {len(org)} Org notes.")
+    summary = f"## tex-site build\n\nPlanned {len(tex)} TeX and {len(org)} Org notes."
+    if len(built) > len(tex):
+        summary += f"  Built {len(built) - len(tex)} more TeX notes that import changed aux files."
+    append_summary(env, summary)
     problems.extend(f"`{name}`: {message}" for name, message in sorted(failures.items()))
     if problems:
         append_summary(env, "### Failures\n\n" + "\n".join(f"- {problem}" for problem in problems))
@@ -977,7 +1129,7 @@ def preview(args):
             with in_directory(site):
                 git("add", "-f", "--", ".")
                 build_args = argparse.Namespace(all=args.all, force=[], previous="", since=None,
-                                                fresh=False, strict=False)
+                                                fresh=False, strict=False, jobs=getattr(args, "jobs", None))
                 result = build(build_args, previous, changes)
                 if result >= 2:
                     return result
@@ -1046,6 +1198,7 @@ def convert(args):
     with build_environment(None) as (env, temporary):
         aliases_sha256, aliases = prepare_aliases(config, env, temporary)
         validate_alias_tags(aliases, tags)
+        strip_tocindent()
         if not compile_tex(file.name, env) or not convert_tex(file.name, env):
             file.with_suffix(".aux").unlink(missing_ok=True)
             return 1
@@ -1054,12 +1207,12 @@ def convert(args):
             flowchart_ids = validate_aliases({file.name}, exercise_options, aliases, tags=tags, require_targets=False)
         else:
             flowchart_ids = {}
-        options = feedback_options(config, file.name)
+        options = context_options(config, file.name)
         if options:
             try:
                 publish_context(file.name, options, source_path_guard())
             except (OSError, ValueError, IndexError) as error:
-                raise SiteError(f"{file}: feedback context: {error}") from error
+                raise SiteError(f"{file}: exercise context: {error}") from error
         hook_ok = after_convert(file.name, config.get("build", {}), env)
         update_flowcharts(file.with_suffix(".html"), flowchart_ids)
         copy_assets(config, read_metadata())
@@ -1189,6 +1342,9 @@ def main():
         command.set_defaults(function=function)
         if function in (build, preview):
             command.add_argument("--all", action="store_true", help="rebuild every note")
+            command.add_argument("--jobs", "-j", type=parse_jobs, metavar="N",
+                                 help="build up to N notes at once (default: TEX_SITE_JOBS "
+                                 "or the number of CPUs)")
         if function is build:
             command.add_argument("--fresh", action="store_true",
                                  help="rebuild every note without carrying forward a snapshot")
@@ -1229,7 +1385,7 @@ def main():
     try:
         with in_directory(args.root):
             return args.function(args)
-    except (SiteError, AliasError, CollectionError, ConfigError, TagError, OSError,
+    except (SiteError, AliasError, CollectionError, ConfigError, TagError, JobsError, OSError,
             subprocess.CalledProcessError) as error:
         detail = error.stderr.strip() if getattr(error, "stderr", None) else str(error)
         print(f"tex-site: {detail}", file=sys.stderr)

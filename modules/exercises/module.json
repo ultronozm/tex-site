@@ -2,26 +2,37 @@
   "name": "exercises",
   "description": "Track completed exercises, save solutions, and browse one exercise at a time.",
   "assets": ["exercises.css", "exercises.js"],
-  "files": ["sync.js", "feedback.js", "worker/wordlist.txt", "worker/wordlist.LICENSE"],
+  "files": ["sync.js", "feedback.js", "tutor.js", "worker/wordlist.txt", "worker/wordlist.LICENSE"],
   "elisp": "exercises.el",
   "requiresDocuments": true,
   "index": true,
   "options": {
     "environments": "strings",
     "aliases": "string",
+    "importFrom": "strings",
+    "progressPages": "strings",
     "reviewLabels": "strings",
     "reviewName": "string",
     "hints": "document-switch",
     "readingCards": "document-switch",
     "indexPanel": "boolean",
     "indexLinks": "string",
+    "tutor": "tutor",
     "sync": {"endpoint": "string"},
     "shared": {
       "repo": "string",
       "repoId": "string",
       "category": "string",
       "categoryId": "string",
-      "termPrefix": "string"
+      "termPrefix": "string",
+      "overrides": [{
+        "documents": "strings",
+        "repo": "string",
+        "repoId": "string",
+        "category": "string",
+        "categoryId": "string",
+        "termPrefix": "string"
+      }]
     },
     "feedback": {
       "providers": "strings",

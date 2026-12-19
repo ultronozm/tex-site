@@ -36,6 +36,8 @@ recovery of solutions whose exercises no longer appear in the collection.
 | --- | --- | --- |
 | `documents` | Required | Nonempty list of TeX basename globs.  Use `["*"]` for all sheets or `["sample.tex"]` for one sheet. |
 | `environments` | `["problem", "exercise"]` | TeX environments to track.  Give each exercise a stable LaTeX label. |
+| `importFrom` | `[]` | Other site IDs on this origin whose [reader data](#merging-reader-data) to merge when it changes. |
+| `progressPages` | `[]` | Case-sensitive Org basename globs for [progress pages](#progress-on-org-pages). |
 | `aliases` | Unset | Site-relative TSV file of old progress IDs to read for moved exercises. |
 | `reviewLabels` | `[]` | Case-sensitive globs for review exercise labels, such as `["pr:back-*"]`.  Review exercises are excluded from ordinary completion counts. |
 | `reviewName` | `"review problems"` | Name of the review tier in the sheet header and accessible counts, such as `"Looking back"`. |
@@ -45,6 +47,7 @@ recovery of solutions whose exercises no longer appear in the collection.
 | `indexLinks` | `"all"` | Annotate every index link to an opted-in sheet.  Set `"chapters"` to show counts on chapter entries only, with the explicit link opt-in described below. |
 | `sync.endpoint` | Unset | URL of the site's independently deployed sync Worker. |
 | `shared` | Unset | Add a closed [Shared solutions](#shared-solutions) discussion to each labeled exercise. |
+| `tutor` | Unset | Enable [Tutor](#tutor) with `true` or with an object containing an optional `instruction` string. |
 | `feedback.providers` | `[]` | Enable feedback and copy-prompt controls using `"anthropic"`, `"openai"`, or both.  The first is the default for a new reader. |
 | `feedback.models` | `claude-sonnet-5-5`, `gpt-6.2-sol` | Override the default model ID for each enabled provider, using the provider name as the key.  Readers can choose their own model in the index settings. |
 | `feedback.preamble` | Uses `site.title` | Opening text for the prompt.  The site ID is used when the title is absent. |
@@ -86,6 +89,47 @@ using `data-flowchart-progress` exclude review IDs known to the page.  A
 custom chart that supplies problems from other pages can also set
 `data-flowchart-review` to a JSON array of zero-based review positions in its
 progress array.
+
+### Progress on Org pages
+
+For a landing page with separate guides, set these options in
+`modules.exercises` alongside `documents`.
+
+```json
+{
+  "progressPages": ["first.org", "second.org"],
+  "indexLinks": "chapters"
+}
+```
+
+Keep these Org files among the tracked top-level notes.  The build exports
+them again when the sheets change.  They use the
+same link selection and review counts as the index, without its settings
+panel.  Put this line where **Continue** should appear in each guide.
+
+```org
+#+HTML: <p data-exercises-continue="links" hidden></p>
+
+- [[file:limits.html][TEN 1. Limits]]
+- [[file:products.html][TEN 2. Products]]
+```
+
+The selection is the set of annotated sheet links on that page.  To cover
+every exercise sheet even when the landing page lists only the guides,
+put this line in `index.org`.  The index embeds destinations from
+`listing.json` so exports and orphan detection also cover the full site.
+
+```org
+#+HTML: <p data-exercises-continue="all" hidden></p>
+```
+
+Use one placement per page.  Both forms compare the last visit within the
+selection with the latest saved mark, solution, feedback or sharing record
+by sync timestamp.  A newer edit takes precedence.  Aliases and review
+problems count, and deleted records are skipped.  Older visits without a
+timestamp still work when there is no dated edit.  With no matching visit
+or edit the paragraph stays hidden.  An index without a placement keeps the
+automatic last-visit link below the title when the progress panel is enabled.
 
 ### Links on numbered statements
 
@@ -136,7 +180,8 @@ repository and category IDs from giscus.  Add `shared` to the existing
 }
 ```
 
-All four strings are required.  The optional `termPrefix` defaults to
+All four strings are required.  Use [discussion overrides](#discussion-overrides)
+to keep earlier threads for selected documents.  The optional `termPrefix` defaults to
 `site.id`.  Problem threads use the giscus **specific** mapping with
 `strict: "1"` and `inputPosition: "top"`.
 
@@ -230,6 +275,64 @@ history in place during import.  Markdown
 and JSON exports contain readable solution text.  Scripts on the same
 origin can access browser storage.
 
+#### Merging reader data
+
+Keep the receiving site's ID and add `"importFrom": ["old-workbook"]` to
+`modules.exercises`.  Use distinct site IDs without colons.  Both sites must
+share the same scheme, host and port.  Preserve filenames, tags and progress
+IDs, including their order.  A preview on another origin has its own storage.
+
+On each page load, exercises checks for changes to the following local
+storage records.  The browser imports changed sources in order before
+rendering progress or starting sync.  Import leaves all source keys intact.
+With sync connected, the merged records participate in the next encrypted
+sync.  Explain this to readers before cutover.  Include the same option on
+any custom chart that starts the exercises client.
+
+| Key after the site ID and colon | Handling |
+| --- | --- |
+| `done:ID`, `solution:ID`, `statement:ID`, `feedback:ID`, `shared:ID` | Copy marks, solution text, statement snapshots, feedback and sharing records, including aliases and orphan IDs. |
+| `require-solution` | Merge the single preference using the same timestamp rule. |
+| `sync-timestamp:FULLKEY` | Rewrite both occurrences of the namespace.  A timestamp without a value records a deletion. |
+| `sync-backup:replaced` | Translate the full keys inside the history, validate entries and merge without duplicates. |
+| `reading-mode`, `last-visit`, `reading-card:PATH`, `reading-position:PATH` | Leave reading preferences, visits, selected cards and session positions on the original site. |
+| `ai-settings:*` | Exclude provider selection, model preferences and API keys, including remembered keys. |
+| `sync-code`, `synced-at`, `sync-attempt`, `reference-page:*` | Exclude sync credentials, sync status and cached references.  No session storage or unlisted keys are imported. |
+
+For each full progress key, the later timestamp wins.  Missing timestamps
+count as zero.  As in sync, a deletion wins a tie, then the lexically larger
+value wins.  A different displaced value from either site goes into local
+replacement history before active records change.  The usual limits apply
+(three versions per key and 1 MiB total).  Deletions have no text to archive.
+
+After a successful merge, `SITE-ID:imported:v1:SOURCE` stores a fingerprint
+of the source progress keys, values, timestamps and replacement history,
+plus a count of skipped records.  The next page load picks up edits from
+old tabs.  An unchanged source needs no merge or sync lock.  **Clear** leaves
+the marker and source data in place.
+
+An invalid timestamp or malformed value skips just that record.  An
+unreadable history counts as one skipped record.  The remaining data still
+imports and syncs.  **Your progress…** shows the count beside the source.
+If the browser blocks storage, exercises skips the import silently.  Both
+copies share the origin's storage quota.  If a write fails, the page warns
+the reader and pauses sync.  Free space and reload to retry.
+
+To remove an old copy, close old tabs, reload the receiving index and check
+the imported progress.  Export a backup first.  Skipped records and history
+beyond the limits above may exist only in the old copy.  Under **Your
+progress…**, choose **Remove data for old-workbook** and confirm.  This
+removes every `old-workbook:` key in local storage and this tab's session
+storage, including saved API keys.  It leaves the receiving site's data
+and remote backups intact.  The button appears only while source keys
+exist.  If old progress has changed, reload to import it before removal.
+
+Version 1 JSON exports use bare progress IDs.  The importer still accepts
+these files, translates full keys in `replacedEntries` from listed sites,
+and accepts an explicit `siteId` or `site.id` for the receiving site or a
+listed source.  Manual import keeps its usual restore semantics and writes
+fresh timestamps.  Export a backup before restoring an older file.
+
 #### Splitting a chapter
 
 1. Move the problem to the new TeX file and keep its LaTeX label.  Include
@@ -307,9 +410,34 @@ client uses the existing `/v1/` wire format and the literal
 eventually consistent.  It expires records after about one year of
 inactivity, and each encrypted snapshot is limited to 256 KiB.
 
+### Tutor
+
+Set `"tutor": true` in `modules.exercises` to add **Tutor** beside
+**One at a time** on sheets with labeled problems.  **Copy tutor prompt**
+gives the reader a prompt to paste into a chat app.  **Share tutor prompt…**
+opens the browser's share sheet where supported.  The prompt contains the
+sheet title, ID, links, and the full problem list with completion status.
+Pasting or sharing it sends those details to the chosen app.  Drafts,
+feedback, and credentials stay out of the prompt.
+
+The default instructions ask the tutor to fetch the sheet's LaTeX source,
+help the reader one step at a time, and return solutions and completion
+marks in one code block when asked to **export**.  Copy that code block and
+paste it into **Paste from tutor**.  Review the preview before saving.
+Replacements and warnings start unchecked.  Use **Undo** to restore the
+previous solutions and completion marks before leaving the page.  Imported
+solutions are saved in the browser like typed solutions and participate in
+encrypted sync when configured.  Tutor itself makes no chat API requests.
+
+Use `"tutor": {"instruction": "..."}` to replace the default instructions.
+Include the [export format](../modules/exercises/tutor.js) in the replacement
+if readers will import solutions.  The client appends the sheet details and
+problem list.  Tutor publishes the same public `STEM.txt` source companion
+as feedback, including on sites that enable Tutor alone.
+
 ### Feedback setup
 
-With one or more providers enabled, the build publishes a public companion
+With one or more providers or Tutor enabled, the build publishes a public companion
 `STEM.txt` for each opted-in sheet with labeled exercises.  This file
 contains comment-stripped TeX, notation definitions, and markers identifying
 where each exercise ends.  Reserve that output filename for the build.
@@ -425,7 +553,7 @@ into the module configuration.
 }
 ```
 
-All options are strings.  `repo`, `repoId`, `category`, and `categoryId` are
+Apart from `documents` and `overrides`, options are strings.  `repo`, `repoId`, `category`, and `categoryId` are
 required.  `mapping` defaults to `pathname` and also accepts `url`, `title`, and
 `og:title`.  `theme` defaults to `preferred_color_scheme` and `lang` to `en`.
 The optional giscus settings are `strict` (`"0"` by default), `reactionsEnabled`
@@ -454,6 +582,51 @@ Giscus looks up threads through GitHub Discussions.  Signing in authorizes the
 giscus GitHub app to post on the reader's behalf.  Comments and reactions are
 stored in the configured repository's Discussions.  If a thread is missing,
 the first comment or reaction can create it.  [Giscus documentation](https://github.com/giscus/giscus#how-it-works)
+
+### Discussion overrides
+
+Add an `overrides` array independently to `modules.comments` and
+`modules.exercises.shared`.  Keep the defaults in each object for other
+sheets.  The first matching entry wins, using the same case-sensitive TeX
+basename globs as `documents`.  Give all four repository and category
+fields together, or omit all four to change only the term.
+
+For page comments, add this array to `modules.comments`.
+
+```json
+{
+  "overrides": [{
+    "documents": ["old-*.tex"],
+    "repo": "owner/old-workbook", "repoId": "OLD_REPO_ID",
+    "category": "Announcements", "categoryId": "OLD_ANNOUNCEMENTS_ID",
+    "pageTerm": "old-workbook/{stem}"
+  }]
+}
+```
+
+`pageTerm` selects the [specific term mapping](https://giscus.app/).
+The [giscus client](https://github.com/giscus/giscus/blob/main/client.ts)
+turns the old pathname `/old-workbook/old-sheet.html` into
+`old-workbook/old-sheet`.  The template above reproduces it with the
+current URL's filename stem.  For a renamed sheet, give the literal old term
+instead.  Both iframe and script transports keep the current page URL for
+sign-in and backlinks.  Without `pageTerm` the configured mapping applies.
+
+For problem threads, add this array to `modules.exercises.shared`.
+
+```json
+{
+  "overrides": [{
+    "documents": ["old-*.tex"],
+    "repo": "owner/old-workbook", "repoId": "OLD_REPO_ID",
+    "category": "Solutions", "categoryId": "OLD_SOLUTIONS_ID",
+    "termPrefix": "old-workbook"
+  }]
+}
+```
+
+This keeps the term `old-workbook/tag/E268` for a problem tagged `E268`.
+The usual alias and filename rules still select the problem identity.
 
 ## Chapters
 
@@ -487,7 +660,10 @@ It updates each label in the file that contains the link and writes
 `chapters.tex`.  Commit those changes so the LaTeX files compile offline with
 the same numbers.  Run `tex-site chapters check` to detect stale labels or
 output.  Preview runs the update in your working tree, and the site build
-checks for stale files before planning.
+checks for stale files before planning.  When only some rows of the table
+change, the build rebuilds the notes that read those rows and, through
+their aux files, the notes that cite them.  See
+[Plan the build](building.md#plan-the-build).
 
 In each note, load the generated table and use the chapter number in the
 section numbering.
@@ -501,6 +677,54 @@ The table also accepts a Denote timestamp at the start of the filename, for
 example `\chapnumber{20261125T001000}` for
 `20261125T001000--introduction.tex`.  See the
 [configuration reference](config.md#modules) for custom index and output paths.
+
+### Area labels
+
+Put a property drawer immediately after each level-one heading that
+belongs to an area.  Use one or more uppercase ASCII letters for its code.
+
+```org
+* Part I
+:PROPERTIES:
+:LABEL_PREFIX: TEN
+:END:
+
+- [[file:limits.html][TEN 1. Limits]]
+- [[file:products.html][TEN 2. Products]]
+- [[file:aside.html][TEN S1. An aside]]
+```
+
+Run `tex-site chapters update` as usual.  Each code starts at 1 and
+continues across includes and later headings with the same code.  A heading
+without the property resumes the ordinary sequence.  Named labels keep
+their suffix without advancing a counter.  Put `W1` under an unprefixed
+heading to keep it as `W1`.  Use full labels such as `TEN S1` in
+`stable-tags.assignChapters`.
+
+A normal space separates the code and number in the Org link, the generated
+LaTeX table and HTML.  The code appears where a chapter is named: in
+HTML titles and headings, chapter metadata, Org pages, the collection
+PDF's contents and bookmarks, and references to a chapter, where
+`Chapter~\ref{t3-chap}` prints “Chapter TEN 3”.  A sheet prints the
+numbers below the chapters of its own area without the code.  In `TEN 3`
+the sections read “§3.1” and the problems “Problem 3.2.1”, both in the
+PDF and in HTML, and a reference from `TEN 5` prints “Problem 3.2.1” as
+well.  A reference from another area keeps the code, as in “Problem TEN
+3.2.1”.  Tag pages, search results, backlinks and **Continue** show a
+sheet's numbers next to its title or chapter label.  To show labels on
+several Org pages, include the same chapter lists in those pages and once
+each in the chapters index.
+
+With area labels, the table defines `\thechap` as a robust command.  It
+prints the code unless a period follows and the sheet that prints it is
+in the same area, as in `\thechap.\arabic{section}`.  Each aux file
+records its sheet's area, which the converter reads to print the same
+numbers in HTML.  A note that cites these numbers through `xr-hyper`
+without loading the table prints them in full, as in “Problem TEN 3.2.1”
+and “Chapter TEN 3”.  In prose, cite the sheet with `Chapter~\ref{chap}`
+rather than `\thechap`.  Give every numbered chapter a code or a named
+label such as `W1`, since a bare `2.1.1` would otherwise also fit an
+unprefixed Chapter 2.
 
 ### Collection PDF
 
@@ -549,10 +773,67 @@ you can supply fallback definitions in the index or in an Org include.
 If the book build fails, the index still gets the update date and the
 book link and count render empty.
 
-The book runs after sheet conversion and before `build.after`.  The PDF
+The book runs after TeX conversion and before Org export and `build.after`.  The PDF
 is included in previews and deploys automatically.  The build records the
 generated path and removes the previously generated PDF when the book is
 disabled, renamed, or fails to build.
+
+#### Several books
+
+Use `modules.chapters.books` in place of `book` to publish a PDF for
+each reading list.  Keep the full catalogue in `modules.chapters.index`
+for chapter numbering.  Each book requires an Org `index` within the site
+and a distinct PDF `output`.  It accepts all the cover and link options
+above.  Its own index and includes supply the title, opening, Parts,
+front links and sheet order.  Sheets that also appear in the catalogue
+keep their catalogue numbers.  For example, the second book can start
+with Chapter 12.  A sheet can appear in more than one book.
+
+```json
+{
+  "modules": {
+    "chapters": {
+      "index": "all.org",
+      "books": [
+        {
+          "name": "intro",
+          "index": "intro.org",
+          "output": "downloads/introduction.pdf",
+          "title": "An introduction",
+          "frontLinks": ["Overview"],
+          "linkText": "Download the introduction"
+        },
+        {
+          "index": "topics.org",
+          "output": "topics.pdf",
+          "linkText": "Download the selected topics"
+        }
+      ]
+    }
+  }
+}
+```
+
+With this configuration, put `{{{book-link-intro}}}` on the introduction
+page and `{{{book-link-topics}}}` on the topics page.  Both macros work
+on any Org note or the site index, including in shared Org files.
+Use `{{{book-pages-intro}}}` for just the page count and `{{{updated}}}`
+for the source date.  The macro suffix is the book's `name`, which
+defaults to the output filename without its directory and final `.pdf`.
+Names must be unique ignoring case and use only ASCII letters, digits,
+underscores and hyphens.  Define the same named macros in your fallback
+file if you also export outside tex-site.
+
+The build reuses each PDF and its page count while its sheet PDFs,
+order, contents entries, cover settings and template stay the same.  A
+sheet PDF that differs only in the creation and modification dates and
+file identifier that pdfTeX writes on every run counts as the same.
+A reused book keeps its original build date and revision.  A missing PDF
+is regenerated.  If one book fails, its macros expand to empty text and
+the other books remain available.  When removing a book, remove its
+macro calls or provide fallback definitions.
+
+#### Local requirements
 
 Local builds use `pdflatex` with `pdfpages` (which pulls in `eso-pic`
 and `pdflscape` on TeX Live), `hyperref`, `amsmath`, and `amsfonts`.
@@ -622,6 +903,7 @@ starting with `#` are ignored.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `registry` | `tags.tsv` | Site-relative TSV source. |
+| `firstTag` | `2222` | Lowest tag to allocate, as four characters of the tag alphabet.  New tags continue after the highest registered tag or start here, whichever is later.  Gives each site its own block, so that two registries can later be merged. |
 | `assignDocuments` | `["*"]`, or `[]` when either collection selector is set | TeX basename globs eligible for new tags. |
 | `assignParts` | `[]` | Also allocate in matching level-one Org headings.  Uses the chapters collection index, or `index.org`. |
 | `assignChapters` | `[]` | Also allocate in chapters with these exact collection numbers or names, such as `["S1","S2"]`. |
@@ -655,7 +937,7 @@ Put a manifest and its assets in `modules/<name>/` in the engine repository.
 | `requiresDocuments` | Optional boolean | With `true`, require a `documents` list and activate only on matching pages |
 | `index` | Optional boolean | With `true`, inject the enabled module's assets and options into `index.html`. |
 | `indexOnly` | Optional boolean | With `true`, exclude the module's assets, options, and Elisp hooks from TeX page conversion.  Set `index` as well to activate the module on the index. |
-| `options` | Optional object | Module-specific keys accepted by the CLI, with types `"string"`, `"strings"` (an array of strings), `"boolean"`, or a nested options object.  Browser modules get `documents` automatically. |
+| `options` | Optional object | Module-specific keys accepted by the CLI, with types `"string"`, `"strings"` (an array of strings), `"boolean"`, a nested options object, or a one-element array describing a list of objects.  Browser modules get `documents` automatically. |
 
 The CLI and converter discover modules from these manifests.  The build copies enabled assets to
 `tex-site/<name>/`.  The converter injects their relative URLs and one JSON

@@ -31,11 +31,12 @@ const indexLinks = old => `<p>See <a href="sheet.html#lemma" ${old ? "" : sheetD
 const flowchart = `<svg><g data-flowchart-progress="${encode(ids)}"><title>Chapter progress</title></g></svg>`;
 const linksAttribute = links => links ? ` data-item-links="${encode(links)}"` : "";
 const labelAnchor = (id, links) => links ? ` <span id="${id}" data-label="${id}"${linksAttribute(links)}></span>` : "";
-const sheetMarkup = (review, itemLinks) => `<header id="title-block-header"><h1 class="title">Test sheet</h1><span id="chap" data-tex-number="99"></span></header>
+const sheetMarkup = (review, itemLinks, tutor) => `<header id="title-block-header"><h1 class="title">Test sheet</h1>
+${tutor ? '<p class="date">December 18, 2026</p>' : ""}<span id="chap" data-tex-number="99"></span></header>
 ${review ? flowchart : ""}
 <p>Before the first problem.</p>
-${names.map((name, i) => `<div id="pr:${name}" class="problem" data-progress-ids="${encode(ids[i])}"${review && i === 3 ? ' data-progress-review=""' : ""}${linksAttribute(itemLinks[`pr:${name}`])}>
-<a class="stable-tag">${ids[i][0]}</a><p><strong>Problem ${i + 1}</strong>${labelAnchor(`pr:${name}-alias`, itemLinks[`pr:${name}-alias`])}</p>
+${names.map((name, i) => `<div id="pr:${name}" class="problem"${tutor ? ` data-tex-number="${i + 1}"` : ""} data-progress-ids="${encode(ids[i])}"${review && i === 3 ? ' data-progress-review=""' : ""}${linksAttribute(itemLinks[`pr:${name}`])}>
+${tutor && i === 2 ? "" : `<a class="stable-tag">${ids[i][0]}</a>`}<p><strong>Problem ${i + 1}</strong>${labelAnchor(`pr:${name}-alias`, itemLinks[`pr:${name}-alias`])}</p>
 <p>The statement of problem ${i + 1}.${i === 0 ? ' See <a href="#lemma">Lemma 5</a>, <a href="#chap">Chapter 1</a>, and <a href="unmarked.html">this page</a>.' : ""}</p></div>`).join("\n")}
 <div class="lemma" id="lemma"${linksAttribute(itemLinks.lemma)}><p><strong>Lemma 5</strong></p><p>A linked statement.</p></div>
 ${Object.keys(itemLinks).length ? '<details id="source-remark"><summary>About the source</summary><p>A source remark.</p></details>' : ""}
@@ -91,7 +92,7 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
         const script = old ? "progress.js" : "tex-site/exercises/exercises.js";
         const css = old ? "progress.css" : "tex-site/exercises/exercises.css";
         body = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Test sheet</title>
-          ${sheet ? `<meta name="tex-site:source" content="sheet.tex">
+          ${sheet ? `<meta name="tex-site:source" content="${options.tutor ? "20261218T120000--test.tex" : "sheet.tex"}">
           <meta name="workbook-chapter" content="${overview ? "Overview" : "1"}">
           <link rel="alternate" type="text/plain" href="sheet.txt">` : ""}
           ${review && file === "index.html" ? `<meta name="tex-site:review-problems" content="${encode([["pr:four", ids[3]]])}">` : ""}
@@ -101,7 +102,7 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
           ${sheet && comments ? '<script src="tex-site/comments/comments.js" defer></script>' : ""}
           ${old && sheet && feedback ? '<script src="reference-preview.js" defer></script>' : ""}
           <script src="${script}" defer></script>`}</head>
-          <body>${sheet ? sheetMarkup(review, itemLinks) : file === "index.html"
+          <body>${sheet ? sheetMarkup(review, itemLinks, options.tutor) : file === "index.html"
             ? `<div id="content"><h1 class="title">Test index</h1>${table ? '<table id="myTable"><tbody></tbody></table>' : indexLinks(old)}${review ? flowchart : ""}</div>${old ? oldPanel : ""}` : ""}</body></html>`;
       } else if (file === "unmarked.html") {
         body = '<!DOCTYPE html><title>Other page</title><header id="title-block-header"></header><p>Unrelated prose.</p>';
@@ -111,7 +112,7 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
         body = await readFile(new URL("../comments/comments.js", moduleDirectory));
       } else if (file.startsWith("tex-site/exercises/")) {
         const asset = file.slice("tex-site/exercises/".length);
-        if (!["exercises.js", "exercises.css", "sync.js", "feedback.js", "worker/wordlist.txt"].includes(asset)) {
+        if (!["exercises.js", "exercises.css", "sync.js", "feedback.js", "tutor.js", "worker/wordlist.txt"].includes(asset)) {
           return new Response(null, {status: 404});
         }
         body = await readFile(new URL(asset, moduleDirectory));
@@ -127,7 +128,7 @@ export function site({version = "new", sync = true, feedback = true, id = "grh-w
       const type = file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" :
         file.endsWith(".html") ? "text/html" : "text/plain";
       const responseHeaders = {"Content-Type": type, "Cache-Control": "no-store"};
-      if (options.shared && file === "sheet.html") {
+      if ((options.shared || options.tutor) && file === "sheet.html") {
         responseHeaders["Content-Security-Policy"] = "script-src 'self'; frame-src https://giscus.app";
       }
       return new Response(body, {headers: responseHeaders});

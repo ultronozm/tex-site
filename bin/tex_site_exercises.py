@@ -1,4 +1,4 @@
-"""Validate exercise aliases and publish index data and feedback context."""
+"""Validate exercise aliases and publish index data and exercise source."""
 
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -119,9 +119,9 @@ def index_chapter_pages(config, documents):
     return None
 
 
-def feedback_options(config, name):
+def context_options(config, name):
     options = config.get("modules", {}).get("exercises", {})
-    if (options.get("feedback", {}).get("providers")
+    if (("tutor" in options or options.get("feedback", {}).get("providers"))
             and any(fnmatchcase(name, pattern) for pattern in options["documents"])):
         return options
     return None
@@ -305,7 +305,7 @@ def publish_context(name, options, protected):
 
     target = page.with_suffix(".txt")
     if protected(target) or target.is_symlink():
-        raise ValueError(f"{target}: feedback context would overwrite a source path")
+        raise ValueError(f"{target}: exercise context would overwrite a source path")
     target.write_text("\n".join(header) + "\n\n" + body.strip() + "\n", encoding="utf-8")
     alternate = f'<link rel="alternate" type="text/plain" href="{escape(quote(target.name))}">\n'
     page.write_text(ALTERNATE.sub("", html).replace("</head>", alternate + "</head>", 1), encoding="utf-8")

@@ -5,6 +5,7 @@
   "elisp": "stable-tags.el",
   "options": {
     "registry": "string",
+    "firstTag": "string",
     "restorationCommits": "strings",
     "assignDocuments": "strings",
     "assignParts": "strings",

@@ -23,8 +23,8 @@ VOID = set("area base br col embed hr img input link meta param source track wbr
 REGIONS = re.compile(r"<!-- used-in:start -->.*?<!-- used-in:end -->\r?\n?", re.S)
 STYLESHEET = '<link rel="stylesheet" href="tex-site/search/backlinks.css" data-tex-site-backlinks>\n'
 MACROS = re.compile(r"window\.MathJax = \{tex: \{macros: (\{.*\})\}\};", re.S)
-CHAPTER_NUMBER = re.compile(r"([A-Za-z]?)([0-9]+)")
-STATEMENT_NUMBER = r"\s+[A-Za-z]?\d+(?:\.\d+)*\b"
+CHAPTER_NUMBER = re.compile(r"([A-Z]+ [A-Za-z]*|[A-Za-z]?)([0-9]+)")
+STATEMENT_NUMBER = r"\s+(?:[A-Z]+ [A-Za-z]*|[A-Za-z]?)\d+(?:\.\d+)*\b"
 
 
 def valid_search_output(name):
@@ -188,7 +188,8 @@ class Sheet(HTMLParser):
 
 def chapter_order(sheet):
     match = CHAPTER_NUMBER.fullmatch(sheet.chapter)
-    return (not match or bool(match[1]), int(match[2]) if match else 0)
+    return (not match or bool(match[1]), match[1] if match and " " in match[1] else "",
+            int(match[2]) if match else 0)
 
 
 def relative_target(name, href):

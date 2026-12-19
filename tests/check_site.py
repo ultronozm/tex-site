@@ -91,11 +91,13 @@ def check_exercises(root):
             assert page.review_labels == [review]
             assert page.assets == assets, f"{path.name}: wrong exercise assets"
             assert page.alternates == ["exercises.txt"], f"{path.name}: missing feedback context"
-        elif path.name == "index.html":
+        elif path.name in {"index.html", "notes.html"}:
             assert not page.progress and not page.alternates
             assert page.index_reviews == [[review, expected[review]]]
             assert page.assets == assets
             assert page.sheet_links == [("exercises.html", list(expected.values()), problems)]
+            if path.name == "notes.html":
+                assert 'data-exercises-continue="links"' in path.read_text(encoding="utf-8")
         else:
             assert not page.progress and not page.assets, f"{path.name}: unexpected exercise controls"
             assert not page.sheet_links and not page.alternates
@@ -103,7 +105,8 @@ def check_exercises(root):
             assert not page.item_links
     module = root / "tex-site/exercises"
     assert {path.relative_to(module).as_posix() for path in module.rglob("*") if path.is_file()} == {
-        "exercises.js", "exercises.css", "sync.js", "feedback.js", "worker/wordlist.txt", "worker/wordlist.LICENSE",
+        "exercises.js", "exercises.css", "sync.js", "feedback.js", "tutor.js",
+        "worker/wordlist.txt", "worker/wordlist.LICENSE",
     }
     text = (root / "exercises.txt").read_text(encoding="utf-8")
     assert "\\title{Parity exercises}" in text

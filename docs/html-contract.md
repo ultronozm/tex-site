@@ -33,7 +33,9 @@ below apply after the core converter and its hooks have run.
   number.  Unlabeled headings keep Pandoc's numbering unless
   [`html.numberUnlabeled`](config.md#html) is enabled and the converter
   can infer their counter.  Inferred numbers appear only in the visible
-  heading.  `data-tex-number` is reserved for aux numbers.
+  heading.  `data-tex-number` is reserved for aux numbers.  With
+  [area labels](modules.md#area-labels), these are the numbers the sheet
+  prints, without the code of its own area.
 - Math spans use Pandoc's `math inline` and `math display` classes.
   A labeled display row uses its explicit TeX tag if present, or a tag
   derived from its aux number.  Multiple labels on one row share the
@@ -64,7 +66,9 @@ current page.  An empty set is represented by `{}`.  A module is eligible
 when its manifest exists.  A configured `documents` glob list matches
 case-sensitively against the TeX basename.  Modules whose manifest requires
 documents need an explicit matching list.  See [Site ID](modules.md#site-id)
-for how the site ID is chosen.
+for how the site ID is chosen.  The converter resolves
+[discussion overrides](modules.md#discussion-overrides) for the page
+before emitting the options, omitting the override arrays.
 
 The converter links module CSS and deferred JavaScript at
 `tex-site/MODULE/FILE`, relative to the page.  A site build copies the
@@ -98,12 +102,19 @@ sheet's progress ID arrays) and `data-sheet-problems` (the corresponding
 publish feedback context have an alternate `text/plain` link to `STEM.txt`.
 With the optional chapter-link filter, the index adds these attributes to
 chapter entries and links explicitly marked for exercise counts.
+Org notes selected by `exercises.progressPages` get the same link
+attributes, exercise assets and configuration with `indexPanel` disabled.
+See [Progress on Org pages](modules.md#progress-on-org-pages) for the
+`data-exercises-continue` placement.
 
 On TeX pages opted into reference previews, an aux label named `chap` adds
 `<meta name="tex-site:chapter" content="NUMBER">` to the head.  The module
 uses the note title and the first paragraph after `#title-block-header` to
 preview this chapter.  Same-origin note links in a `.used-in` backlink block
 can also preview that chapter without a fragment.
+An [area label](modules.md#area-labels) supplies the same metadata on a
+numbered sheet even without a `chap` label.  Its number includes the code
+and a normal space, as in `TEN 3`.
 
 ## Index, listing and links
 
@@ -145,4 +156,7 @@ The rest of the keys are informative.
 | `exerciseContexts` | Generated feedback context filenames carried forward with their sheets. |
 | `exerciseAliasesSha256` | Hash of the configured alias TSV, or `null` with aliases disabled. |
 | `exerciseAliasRows` | Parsed alias rows when aliases are enabled, for detecting new or edited rows. |
+| `chapterBook` | Generated PDF path for the single `chapters.book` option. |
+| `chapterBooks` | Generated PDF paths mapped to input hashes and page counts for `chapters.books`. |
+| `bookMacrosSha256` | Hash of the named book macros supplied to Org exports. |
 | `failedDocuments` | Sorted filenames for note or per-note hook failures. |

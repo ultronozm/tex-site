@@ -9,6 +9,116 @@
   each workbook's title, site URL and referee instruction from
   `config.json`.
 
+## 1.14.3 (2026-12-19)
+
+- Tutor: Save and Cancel sit just under the paste field, above the
+  preview rows, so they are visible without scrolling.
+
+## 1.14.2 (2026-12-19)
+
+- Fix a crash of the HTML converter when a reference's label number
+  contains a character that XML escaping changes (for example the
+  apostrophe of \(K5'\)): escaping no longer clobbers the match data.
+
+## 1.14.1 (2026-12-18)
+
+- Tutor: once every row of a pasted export is saved, the box empties and
+  closes; a Cancel (or Clear) link empties it at any time.
+
+## 1.14.0 (2026-12-18)
+
+- Exercises can opt in to a **Tutor** control.  Copy or share a prompt for
+  working through the sheet in a chat app, then paste the tutor's export to
+  preview and save solutions and completion marks with Undo.
+
+## 1.13.0 (2026-12-16)
+
+- Build TeX notes in parallel, up to `--jobs N` at once for `build` and
+  `preview`.  The default is `TEX_SITE_JOBS`, or else the number of CPUs.
+  A note waits for every note earlier in sorted order whose stem it
+  mentions or that mentions its stem, so it reads the same aux files as in
+  a sequential build.  The log prints each note's output in sorted order.
+  Collection PDFs are assembled in parallel too.
+- Cross-reference passes follow aux files.  The build no longer deletes the
+  aux files of selected notes first, and a pass rebuilds a note only when an
+  aux file that it imports through `\externaldocument` has changed since
+  the note read it.  This includes notes that were not selected: the
+  importers of an edited note are rebuilt only if its aux file changes.
+  The importers of a removed note are still selected when planning.  Input
+  records leave out the sources of imported notes, which `xr` opens only to
+  check that they exist.
+- A change to `chapters.tex` that only changes rows selects the notes whose
+  own rows changed and the notes that name a changed row's stem or Denote
+  timestamp, as `\chapnumber{20261125T001000}` does.  Other changes to
+  the table still rebuild every note that reads it.
+- Compiles start from the note's own aux file (`latexmk -g`), which usually
+  saves a pdflatex run.  Retries still start clean (`latexmk -gg`).  Pass
+  `--reuse` to `engine/compile.sh` for the new behavior.
+- Collection PDFs are reused when their sheet PDFs differ only in the dates
+  and file identifier that pdfTeX writes on every run.
+- The TeX link check reads each note's labels once, instead of once per
+  importer.
+
+## 1.12.1 (2026-12-16)
+
+- A note that cites area numbers through `xr-hyper` without loading
+  `chapters.tex` compiles again and prints them in full, as in “Problem
+  ERH 7.2.1”.  The aux files now write the area marker with `\csname`, which
+  gives `\relax` where it is undefined, instead of the undefined
+  `\chapters@@number`.  Run `tex-site chapters update` to regenerate
+  `chapters.tex`, then rebuild the PDFs of the area sheets so that their
+  aux files use the new form.  The converter reads both forms.
+- Tests: the Shared solutions row check ignores hidden buttons, whose zero
+  boxes overlapped the toggle when it crossed the top of the viewport in
+  CI.  The Chrome harness dismisses and records an unexpected dialog
+  instead of hanging, as it did with Chrome before 133, which lacks
+  `moveBefore` and asks before reloading a shared-solutions thread.
+
+## 1.12.0 (2026-12-16)
+
+- Keep a heading's LaTeX label on the HTML heading when it starts a
+  layout environment such as `samepage` or `minipage`.  This restores
+  section numbers in the heading and table of contents and lets stable
+  tags find the heading.
+- Print area labels only where a chapter is named.  In a sheet of
+  `ERH 7`, sections, statements and equations read “§7.1” and
+  “Problem 7.2.2”, and so do references to them from other `ERH` sheets.
+  References from other areas and to chapters keep the code, as in
+  “Problem TEN 3.2.1” and “Chapter ERH 7”.  PDFs and HTML agree.  Tag
+  pages, search results and backlinks show these numbers beside the
+  chapter's label.  Run `tex-site chapters update` to regenerate
+  `chapters.tex`.  Sites without `LABEL_PREFIX` keep the same table.
+- Exercises: a saved statement that differs from the current one only by
+  these area codes does not count as a changed problem.
+
+## 1.11.0 (2026-12-16)
+
+- Publish several collection PDFs with `modules.chapters.books`.  Give each
+  book its own Org index, cover and download link.  Incremental builds
+  reuse unchanged books and their page counts.
+- Give chapter groups independent numbering with the Org property
+  `LABEL_PREFIX`.  Labels such as `TEN 3` carry through to HTML and PDFs.
+- Merge same-origin exercise progress with `modules.exercises.importFrom`
+  and pick up later edits on the next page load.  Preserve timestamps,
+  deletions and replacement history, including history in older JSON backups.
+  Count and skip damaged records without blocking sync.  Skip import
+  silently when storage is blocked.
+- Let readers remove an old site's local copy after confirmation in
+  **Your progress…**.  Provider settings, API keys and sync codes are
+  excluded from import.
+- Route page comments and shared solutions by document with `overrides`
+  so moved sheets can keep their original giscus threads.
+- Show counts on Org guides with `modules.exercises.progressPages` and
+  place **Continue** on a guide or a landing page.  Respect visits after
+  the last edit and keep full catalogue titles in solution exports.
+
+## 1.10.0 (2026-12-15)
+
+- Add `modules.stable-tags.firstTag`: the lowest tag to allocate.  New
+  tags continue after the highest registered tag or start there, whichever
+  is later, so that sites can draw from disjoint blocks and their registries
+  can later be merged.
+
 ## 1.9.0 (2026-12-14)
 
 - Add optional `modules.exercises.shared` discussions for individual
